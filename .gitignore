@@ -1,0 +1,13 @@
+# Never commit game data or build output: everything is built from the player's own copies.
+_Releases/
+_references/
+references/
+work/
+__pycache__/
+*.pyc
+*.hodmod
+*.hodmusic
+*.zip
+*.exe
+# The private word list for tools/check_repo.py (names, handles): never published.
+tools/check_repo.local.txt
