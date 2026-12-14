@@ -87,15 +87,40 @@ def check_portrait(z, hair):
     if any(im.getpixel(c)[3] for c in corners):
         raise SystemExit("the portrait's ground is not transparent")
     from hodlib.nathan_menu_art import CROPS
-    fl, ft, fr, fb = CROPS["face"]
+    menu = json.loads(z.read("hodmod.json"))["packages"][0]["make"]["data/menu/"]
+    fl, ft, fr, fb = menu["params"].get("crops", CROPS)["face"]     # (the SE art carries its own crops)
     face = im.crop((round(fl * im.width), round(ft * im.height), round(fr * im.width), round(fb * im.height)))
-    pixels = list(face.getdata())
-    near = lambda c: any(all(abs(c[i] - h[i]) <= COLOUR_SLACK for i in range(3)) for h in hair)
+    pixels = list(face.get_flattened_data() if hasattr(face, "get_flattened_data") else face.getdata())
+    if "crops" in menu["params"]:
+        # the SE's painted art: its hair is shaded pinks, not the sprite's palette; pink = strong red, blue over green
+        # (measured 2026-12-13: 42% of the face crop, 0% of a crop round the legs)
+        near = lambda c: c[0] > 180 and c[2] > 90 and c[1] < c[0] - 70 and c[2] > c[1]
+    else:
+        near = lambda c: any(all(abs(c[i] - h[i]) <= COLOUR_SLACK for i in range(3)) for h in hair)
     share = sum(1 for c in pixels if c[3] and near(c)) / len(pixels)
     if share < HAIR_SHARE:
         raise SystemExit("the portrait's face crop is %.0f%% hair (< %.0f%%): the menus would not show his head"
                          % (share * 100, HAIR_SHARE * 100))
     return share
+
+
+# The multiplayer party-member box draws frame record 31 (Simon's def u16 at 0x1C) at a fixed 2x: Simon's own record
+# there is ~16x23 px, and Tomba's full-size idle (32x46) spilled out of the box (user test v54). Tomba's record must
+# stay within Simon's size, with a pixel of slack.
+MEMBER_BOX_MAX = (17, 24)
+MEMBER_BOX_RECORD = 31      # (Simon's def u16 at 0x1C; make_tomba_mod.body_art reads it from the def and checks it)
+
+
+def check_member_box(doc, tomba_pages):
+    """The member-box record draws Tomba (a Tomba page) and fits the box."""
+    parts = doc.frame_parts(MEMBER_BOX_RECORD)
+    if not parts or not all(p[2] in tomba_pages for p in parts):
+        raise SystemExit("the member-box record %d draws no Tomba part" % MEMBER_BOX_RECORD)
+    x0, y0 = min(p[0] for p in parts), min(p[1] for p in parts)
+    x1, y1 = max(p[0] + p[5] for p in parts), max(p[1] + p[6] for p in parts)
+    if x1 - x0 > MEMBER_BOX_MAX[0] or y1 - y0 > MEMBER_BOX_MAX[1]:
+        raise SystemExit("the member-box record is %dx%d, over the box's %dx%d" % ((x1 - x0, y1 - y0) + MEMBER_BOX_MAX))
+    return x1 - x0, y1 - y0
 
 
 def check_texts(z):
@@ -307,6 +332,7 @@ def main():
     blackjack = check_blackjack(z, doc, pages, col, top, tomba_rows)
     sounds = check_sounds(z)
     ground = check_ground(doc, tomba_pages)
+    member_box = check_member_box(doc, tomba_pages)
     anims = sorted(set(range(min(ANIMS_DRAWN, len(doc.anims)))) | set(M.TOMBA_ANIMS))
     longest = max(len(ss.anim_steps(doc.anims[a])) for a in anims)
     sheet = Image.new("RGBA", (CELL * longest, CELL * len(anims)), (60, 60, 80, 255))
@@ -339,6 +365,7 @@ def main():
     print("ok: blackjack %s" % blackjack)
     print("ok: %s" % sounds)
     print("ok: %s" % ground)
+    print("ok: party member box record %d is %dx%d (box %dx%d)" % ((MEMBER_BOX_RECORD,) + member_box + MEMBER_BOX_MAX))
     return 0
 
 

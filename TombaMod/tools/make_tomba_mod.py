@@ -53,7 +53,7 @@ DEFAULT_CONTENT = os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "
 # The release version others see (the folder name _Releases\Tomba_v<it>). Raise it only when the user asks for a
 # new release; the manifest's integer "version" below is the Mod Loader's update counter, a separate number.
 RELEASE_VERSION = "0.1"
-MANIFEST_VERSION = 35            # the Mod Loader's update counter: raise it with every build the user installs
+MANIFEST_VERSION = 46            # the Mod Loader's update counter: raise it with every build the user installs
 DEFAULT_OUT = os.path.join(ROOT, "_Releases", "Tomba_v" + RELEASE_VERSION, "tomba.hodmod")
 PREVIEW_DIR = os.path.join(PROJECT, "work")                 # tomba_frames.png: working material, not released
 
@@ -74,7 +74,7 @@ WEAPON_INDEX = 340
 # 0x4FFC hides them, Alucard 0x4FFF shows them; HoD Tools HOST_CARDS_RE.md G-c), and his weapons are item_slots weapons
 # only he may use ("characters": the Mod Loader ORs his seat's bit into their mask each start), so the script can give
 # them (hod.modify_item takes declared items only) and the equip menu lists them (it lists owned items only).
-DEF_ROW_BITS = 0x0003
+DEF_ROW_BITS = 0x0003          # (+ RB_ROW_BIT below, ORed in where the def bits are set)
 ITEM_TESTED_FIRST = 0x97     # the indexes they were made and tested with (the loader numbers them each start); 0x96
                              # was the item_slots blackjack until v26 (below), so wood keeps 0x97 as before
 # No item_slots blackjack (v26, user test v25: "we have 2 Blackjacks with different ATK values and different
@@ -350,6 +350,18 @@ HANG_HAND_Y = -50                               # 184's hand (HAND -57) less its
                                                 # the ground lift is measured from the feet (v18; v12-v17 used -57)
 HANG_STEP, HANG_MAX = 15, 90
 HANG_KEY_BASE, HANG_MIRROR_KEY = 1000, 500
+# The party member box (the online HUD's small gold frame) draws one frame record of the body at a fixed 2.0 scale:
+# the record whose number is the def's u16 at file offset 0x1C (sub_8245D4A8 copies def record +0x18 to the member
+# record +660; sub_825A9F38 draws it through sub_823D2648; NOTES tomba-mod.md "Party member box"). Simon's def says
+# 31, a 16x22 px walking pose no animation plays, so the box fits it. Tomba's full idle (32x46) poked out of the box
+# (user test v54), so that record got his idle at half size (about Simon's 16x22). User test 2026-12-13: zoom in on
+# his upper body instead, so the record is now the idle's head and chest (a HUD_WINDOW-sized window from the top,
+# centred on his head) at 2/3 size, in the same 16x23 spot the half-size idle took.
+SIMON_DEF = "dlc:15/data/player/player_simon.def"
+DEF_HUD_FRAME_AT = 0x1C
+HUD_KEY = 2000                     # tomba_frames' key of the half-size box pose (past the hanging poses' keys)
+HUD_SHRINK = 2                     # the box's spot: where the idle at 1/2 (32x46 -> 16x23) would be drawn
+HUD_ZOOM = (2, 3)                  # the upper body is drawn at 2/3 size: the 16x23 spot shows a 24x34 window
 # The green glow disc at the swing centre (user: it hides the string at the hand; v6 drew a generated 9 px one, user
 # test v6: double it and use the game's own). Tomba!'s glow discs are on the effect page AREA00/A001.GAM (4bpp,
 # 256 rows); the 18x18 one at (203, 163) in CLUT01 row 13 (pale green, white centre) is the charge glow's look
@@ -510,16 +522,32 @@ PIGBAG_ICON_PARAMS = {"files": {"item_icon.png": PIGBAG_ICON, "item_icon2.png": 
                       "cell3": PIGBAG_GREEN_ICON_CELL, "cell4": PIGBAG_YELLOW_ICON_CELL}
 AREA_PAGE_ROWS = 256                    # (every Tomba! picture GAM is 256 rows: dump_tomba_refs.page_layout)
 
-# Portrait: Tomba facing the viewer (bank frame 0) at PORTRAIT_SCALE, laid out so his head sits in the default menu
+# Portrait (disc-only players: no SE museum art): Tomba at PORTRAIT_SCALE, laid out so his head sits in the default menu
 # crops (HoD Tools nathan_menu_art.CROPS: "face" for the small face, "panel" for the equipment menu); the stage 1
 # portrait centred the frame at 8x, so the equipment menu's panel crop showed only a foot (user test 2026-12-07).
-PORTRAIT_FRAME = 0
+# Bank frame 139, the punch pose: the user's pick for the disc portrait (2026-12-14; was frame 0, facing the viewer).
+# `work\disc_portrait_frame.py <frame> <out.png>` shows any frame in the crops next to frame 0.
+PORTRAIT_FRAME = 139
 PORTRAIT_SCALE = 5
 PORTRAIT_SIZE = (400, 600)                  # as the HoD Tools test character's
 HEAD_SHARE = 0.4                            # the head is the top 40% of the frame (for centring it in the face crop)
 # Where the head's centre sits in the face crop, from its top: v3 used the middle (0.5) and the equipment menu cut
 # him off at the base of his head, under the panel's frame (user test). 0.2 raises him by 0.3 of the crop (~31 px).
 HEAD_IN_FACE_CROP = 0.2
+
+# Menu art from the Tomba! Special Edition's museum (user v54: the select screen should show real artwork, not the
+# idle sprite). museum.pak is a plain zip of the SE's gallery PNGs; Tomba_002-color is the official full-figure art
+# (shrug, 996x1626 on white). A disc-only player has no museum: the sprite portrait above is used then.
+MUSEUM_PAK = os.path.join("assets", "museum", "museum.pak")       # (relative to the SE's game folder)
+MENU_ART_ENTRY = "OfficialArtwork/Tomba/Tomba_002-color.png"
+MENU_ART_HEIGHT = 1000              # downscaled from 1611 (trimmed): the menus' largest use is ~512 px tall
+# The art is narrow, so it is padded with transparency, MENU_ART_PAD of its width on each side: the panel and face
+# crops can then be wider than the figure. Crops are fractions of the padded image, tuned by eye against Simon's
+# four textures (`work\menu_art_preview.py out.png "art.png@face@panel"`, 2026-12-13; `work\run_menu_recipe.py` runs the real recipe): select = the figure, panel = head and shoulders inside the
+# equipment frame, face = the head centred in the round HUD face.
+MENU_ART_PAD = 0.5
+MENU_ART_CROPS = {"select": [0.25, 0.0, 0.75, 1.0], "panel": [0.195, 0.0, 0.855, 0.62],
+                  "face": [0.36, 0.14, 0.64, 0.485]}
 
 
 def parts_with_tail(rec):
@@ -564,10 +592,52 @@ def tomba_frames(tomba):
         tw, th, px, x, y = frames[(k, 0)]
         floor_drop_of[k] = floor_drop(frames[(k, 0)])
         frames[(k, 0)] = (tw, th, px, x, y + floor_drop_of[k])
+    frames[frame_id(HUD_KEY)] = upper_body(frames[frame_id(IDLE_FRAME)])
     clut = tomba_disc.TombaDisc(tomba).gam("/AREA00/CLUT01.GAM")
     body = [tomba_disc.ps1_colours(clut, r) for r in BODY_CLUT_ROWS]
     pants = [tomba_disc.ps1_colours(clut, r) for r in PANTS_CLUT_ROWS]
     return frames, body, pants
+
+
+def shrunk(fr, n):
+    """A frame (tw, th, pixels, x, y) at 1/n size: each n x n block becomes its most common opaque value when at
+    least half the block is opaque (ties: the value seen first, so the outline's top-left wins), else clear. Values
+    stay palette slots (pants keep tomba_bank.PANTS_FLAG), so the colour choices still recolour it. The feet stay on
+    the origin line: the bottom edge (y + th) is divided as well."""
+    tw, th, px, x, y = fr
+    sw, sh = -(-tw // n), -(-th // n)
+    out = []
+    for by in range(sh):
+        for bx in range(sw):
+            block = [px[yy * tw + xx] for yy in range(by * n, min(by * n + n, th))
+                     for xx in range(bx * n, min(bx * n + n, tw))]
+            opaque = [v for v in block if v]
+            out.append(max(opaque, key=lambda v, o=opaque: (o.count(v), -o.index(v)))
+                       if 2 * len(opaque) >= n * n else 0)
+    bottom = -(-(y + th) // n)          # (ceil: a frame ending at -1 still ends at -1 or 0)
+    return sw, sh, out, x // n, bottom - sh
+
+
+def upper_body(fr):
+    """The party-box pose: the idle's head and chest zoomed to HUD_ZOOM, in the rectangle the idle at 1/HUD_SHRINK
+    would take (so it fits the box like Simon's record). The window starts at the frame's top row and is centred on
+    his head (the opaque columns of the top HEAD_SHARE of the frame)."""
+    tw, th, px, _x, _y = fr
+    sw, sh, _px, spot_x, spot_y = shrunk(fr, HUD_SHRINK)
+    num, den = HUD_ZOOM
+    ww, wh = min(tw, sw * den // num), min(th, sh * den // num)
+    head = [i % tw for i, v in enumerate(px) if v and i // tw < th * HEAD_SHARE]
+    left = max(0, min(tw - ww, round(sum(head) / len(head) - ww / 2)))
+    out = []
+    for oy in range(sh):
+        for ox in range(sw):
+            rows = range(oy * wh // sh, max(oy * wh // sh + 1, (oy + 1) * wh // sh))
+            cols = range(left + ox * ww // sw, left + max(ox * ww // sw + 1, (ox + 1) * ww // sw))
+            block = [px[yy * tw + xx] for yy in rows for xx in cols]
+            opaque = [v for v in block if v]
+            out.append(max(opaque, key=lambda v, o=opaque: (o.count(v), -o.index(v)))
+                       if 2 * len(opaque) >= len(block) else 0)
+    return sw, sh, out, spot_x, spot_y
 
 
 def walk_lift(fr):
@@ -931,9 +1001,14 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
         keep = [p for p in parts if p[7] >> 8 != SIMON_BODY_PALETTE]
         return boxes, (tomba_parts + keep if len(keep) != len(parts) else parts), len(keep) != len(parts)
 
+    simon_def = read(SIMON_DEF)
+    hud_record = struct.unpack_from(">H", simon_def, DEF_HUD_FRAME_AT)[0]
+    if hud_record >= len(doc.frames) or any(f == hud_record for a in doc.anims for f, _d, _t in ss.anim_steps(a)):
+        raise SystemExit("Simon's party box frame %d is not a record of its own (another p_simon.opd?)" % hud_record)
     frames_out, changed = [], 0
-    for rec in doc.frames:
-        boxes, parts, swapped = body_swapped(rec, part[frame_id(DEFAULT_FRAME)])
+    for n, rec in enumerate(doc.frames):
+        drawn = part[frame_id(HUD_KEY)] if n == hud_record else part[frame_id(DEFAULT_FRAME)]
+        boxes, parts, swapped = body_swapped(rec, drawn)
         changed += swapped
         frames_out.append(ss.frame_record(rec[:45], boxes, parts))
     anims = list(doc.anims)
@@ -952,7 +1027,7 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
     # the extra records (no animation plays them: the behaviour draws them): poses with Simon's idle hitboxes, the
     # blackjack's parts with none
     idle_rec = doc.frames[ss.anim_steps(doc.anims[0])[0][0]]
-    records = {"pose": {}, "part": {}, "anim": anim_records, "hang": {}}
+    records = {"pose": {}, "part": {}, "anim": anim_records, "hang": {}, "hud": hud_record}
     for k in pose_frames():
         boxes, parts, _ = body_swapped(idle_rec, part[frame_id(k)])
         frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
@@ -1207,7 +1282,11 @@ def pigbag_item(read, item=PIGBAG_ITEM, tested_index=PIGBAG_TESTED_INDEX, icon_c
 # selectable. That's what Shanoa does with hers"): Shanoa's def has bit 12 off yet shows Magnes (glyph in word 12,
 # SHANOA_TEMPLATE_RE.md), so bit 12 makes the row selectable, not visible. Bit 12 stays off; the row shows word 12's item
 # read-only once the soul is owned and equipped (unverified in game).
-RB_ROW_BIT = 1 << 12            # (kept for the record; not set since v33)
+# v56 (user 2026-12-14: "I still can't see the grapple listed in the RB equip slot"): the v33 read-only row never
+# showed. The log shows the soul given and equipped (`tomba equip: ... RB row: item 1781 owned, word 12 was 1781`), so
+# v32's blank list was the soul not being owned yet (no give before v46). Bit 12 is on again: the row shows and lists
+# the owned "Grapple" soul. The script still throws the grapple on RB whatever word 12 holds.
+RB_ROW_BIT = 1 << 12
 RB_SOUL_FROM, RB_SOUL_ROW, RB_SOUL_SIZE = "data/player/soulset.dat", 10, 60
 RB_SOUL_CHECK = [[0x10, "u16", 3], [0x34, "u16", 22]]   # (the source row: an Enchanted soul, the Enchanted icon)
 RB_SOUL_TYPE, RB_SOUL_ICON = 14, 23
@@ -1277,7 +1356,7 @@ def tomba_items(t):
             for k, (name, title, desc) in enumerate(TOMBA_ITEMS)]
 
 
-def manifest(read, exe_sha256, files):
+def manifest(read, exe_sha256, files, menu_art=False):
     import make_hodmods
     from charhost import equipment, template as T
     t = T.load("simon")
@@ -1305,11 +1384,10 @@ def manifest(read, exe_sha256, files):
         fields["collection_%d" % n] = {"item": bag["uuid"], "as": "id"}
     fields["collection_4"] = 0          # (past the count: not read, cleared so no Simon sub-weapon id is left)
     make = {DEF: {"kind": "def-clone", "params": {"from": {"host": "simon"}, "seat": SEAT, "fields": fields,
-                                                  "bits": [[0x2C, "u16", DEF_ROW_BITS, 0]],
+                                                  "bits": [[0x2C, "u16", DEF_ROW_BITS | RB_ROW_BIT, 0]],
                                                   "text_ids": sorted(int(t["def"]["fields"][n]["offset"], 16)
                                                                        for n in CHARACTER_TEXT)}},
-            "data/menu/": {"kind": "nathan-menu-art", "params": {"files": {"nathan_menu_art.png": PORTRAIT},
-                                                                 "seat": SEAT}}}
+            "data/menu/": menu_recipe(menu_art)}
     make.update(equipment.package_make(t, SEAT, WEAPON_INDEX, BUILT, {
         "en": ["Blackjack", "Tomba's ball on a string. Hold\nattack to charge, release to throw."]}))
     banks = [r for rel, r in make.items() if r["kind"] == "text-bank"]
@@ -1349,6 +1427,40 @@ def manifest(read, exe_sha256, files):
     return m
 
 
+def museum_art(tomba):
+    """The SE's official Tomba art as the menu portrait (PNG bytes, transparent ground, padded), or None when this
+    copy of Tomba! has no museum (a disc image or a folder without assets/museum)."""
+    import zipfile
+    from PIL import Image
+    from hodlib.nathan_menu_art import _load_art     # (cuts the white ground out as the recipe would)
+    folder = os.path.dirname(os.path.dirname(os.path.dirname(tomba))) if os.path.isfile(tomba) else tomba
+    pak = os.path.join(folder, MUSEUM_PAK)           # (for the .car: <SE>/assets/data/t_data_u.car -> <SE>)
+    if not os.path.isfile(pak):
+        return None
+    try:
+        with zipfile.ZipFile(pak) as z:
+            data = z.read(MENU_ART_ENTRY)
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return None
+    im = _load_art(data)
+    im = im.crop(im.getbbox())
+    im = im.resize((round(im.width * MENU_ART_HEIGHT / im.height), MENU_ART_HEIGHT), Image.LANCZOS)
+    pad = round(im.width * MENU_ART_PAD)
+    canvas = Image.new("RGBA", (im.width + 2 * pad, im.height), (0, 0, 0, 0))
+    canvas.alpha_composite(im, (pad, 0))
+    out = io.BytesIO()
+    canvas.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def menu_recipe(art):
+    """The data/menu/ recipe: the SE art with its own crops, or the sprite portrait with nathan-menu-art's."""
+    if art:
+        return {"kind": "character-menu-art", "params": {"files": {"portrait.png": PORTRAIT}, "reference": "dlc:15",
+                                                         "slot": 9, "seat": SEAT, "crops": MENU_ART_CROPS}}
+    return {"kind": "nathan-menu-art", "params": {"files": {"nathan_menu_art.png": PORTRAIT}, "seat": SEAT}}
+
+
 def build(tomba, exe, content):
     import make_hodmods
     from charhost import make_test_character
@@ -1365,7 +1477,9 @@ def build(tomba, exe, content):
     magnes = magnes_points.points(read, magnes_points.DEFAULT_DLC, content)
     if not magnes:
         raise SystemExit("no Magnes points found in the stage files: the grapple's Magnes hooking needs them")
-    files = {SCRIPT: lua_art(records, magnes), PORTRAIT: portrait(frames[frame_id(PORTRAIT_FRAME)], body[0], pants[0]),
+    menu_art = museum_art(tomba)     # (the SE's official art for the menus; the sprite portrait without a museum)
+    files = {SCRIPT: lua_art(records, magnes),
+             PORTRAIT: menu_art or portrait(frames[frame_id(PORTRAIT_FRAME)], body[0], pants[0]),
              PIGBAG_ICON: pigbag_icon(tomba),
              PIGBAG_ORANGE_ICON: pigbag_icon(tomba, PIGBAG_ICON_CELLS["orange"][1], PIGBAG_ICON_CELLS["orange"][0]),
              PIGBAG_GREEN_ICON: pigbag_icon(tomba, PIGBAG_ICON_CELLS["green"][1], PIGBAG_ICON_CELLS["green"][0]),
@@ -1392,7 +1506,8 @@ def build(tomba, exe, content):
     for dst, b in banks.items():
         files["files/packages/%s/%s" % (PKG, dst)] = b
     exe_sha256 = hodmod.identify(exe)["sha256"]
-    report = ("%d Tomba frames on %d page(s); %d animations re-strung; %d of the other Simon frames draw frame %d; "
+    report = ("menu art: %s; " % ("the SE museum's " + MENU_ART_ENTRY if menu_art else "the sprite portrait (no SE museum)")) + \
+        ("%d Tomba frames on %d page(s); %d animations re-strung; %d of the other Simon frames draw frame %d; "
               "pants palette rows %d-%d; part palette rows %s (+0-7 each); "
               "%d frame records, "
               "extra %d-%d"
@@ -1400,7 +1515,7 @@ def build(tomba, exe, content):
                  pants_row + COLOUR_CHOICES - 1,
                  ", ".join("%s %d" % (n, r) for n, r in zip(PART_PALETTES, bj_row)), total,
                  min(records["pose"].values()), max(records["part"].values())))
-    return hodmod.build_patch(manifest(read, exe_sha256, files), files), (frames, body, pants), report
+    return hodmod.build_patch(manifest(read, exe_sha256, files, bool(menu_art)), files), (frames, body, pants), report
 
 
 def main(argv=None):

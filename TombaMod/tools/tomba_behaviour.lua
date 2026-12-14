@@ -80,15 +80,48 @@ local REACH_CHARGED = 108      -- fully charged: about 1.5x (spec)
 -- (RB) charge then throws the GrappleJack too: the same red art and the same reach as the evolved blackjack
 -- (EVOLVE.reach), still the grapple's hook and no hitbox. Other machines get it from bit 7 of the CHARGE/THROW message
 -- (NET.weapon_bits), for both weapons.
+-- v54 (user, HoD Tools 0.9.1 added hod.mastery): the check runs on every blackjack / grapple charge and reads the pig
+-- bags' mastery points; the GrappleJack needs "a mastery amount that could max out 2 of his pig bags" (it does not
+-- matter which bags hold the points): the four bags' points (each capped at MASTERY_MAX) summed >= BAGS_MAXED x
+-- MASTERY_MAX. Read live each charge, so lowering mastery (F8 menu) turns him back. A proxy without hod.mastery (before
+-- 0.9.1) or a nil read (no save yet) falls back to the v38 mark: a Lv9 pig bag cast (EVOLVE.note).
 local EVOLVE = {
-  LEVEL = 8,            -- cast_fire level index 0-8; 8 = Lv9, the most a sub-weapon reaches
+  LEVEL = 8,            -- cast_fire level index 0-8; 8 = Lv9, the most a sub-weapon reaches (fallback trigger)
   REACH_FACTOR = 2,     -- the user's "a full 2x": 144 px on a tap, 216 charged
+  MASTERY_MAX = 99999,  -- one skill's cap in the save (HoD Tools BEHAVIOUR_API_SPEC v0.69: "capped at 99999")
+  BAGS_MAXED = 2,       -- user v54: enough points to max out 2 pig bags
+  BAG_INDEXES = {},     -- the four bags' sub-weapon indexes (filled after PIG.lookup, below: PIG is a later local)
 }
-function EVOLVE.has(p) return hod.vars(p).grapplejack == true end
+-- the pig bags' summed mastery points (each capped), or nil when the proxy cannot say (no hod.mastery, remote player,
+-- no save yet)
+function EVOLVE.bag_points(p)
+  if not hod.mastery then return nil end
+  local total, read = 0, false
+  for _, index in ipairs(EVOLVE.BAG_INDEXES) do
+    local ok, points = pcall(hod.mastery, p, "subweapon", index)
+    if ok and type(points) == "number" then
+      total, read = total + math.min(points, EVOLVE.MASTERY_MAX), true
+    end
+  end
+  return read and total or nil
+end
+function EVOLVE.has(p)
+  local vars = hod.vars(p)
+  local points = EVOLVE.bag_points(p)
+  if points == nil then return vars.grapplejack == true end   -- (fallback: the Lv9 cast mark)
+  local evolved = points >= EVOLVE.MASTERY_MAX * EVOLVE.BAGS_MAXED
+  if evolved ~= (vars.grapplejack == true) then                -- (logged on a change only, not each charge)
+    hod.log("info", string.format("tomba evolve: pig bag mastery %d of %d: %s", points,
+                                  EVOLVE.MASTERY_MAX * EVOLVE.BAGS_MAXED,
+                                  evolved and "the blackjack is now the GrappleJack" or "back to the blackjack"))
+  end
+  vars.grapplejack = evolved
+  return evolved
+end
 -- the GrappleJack's reach from either button: the blackjack's REACH / REACH_CHARGED (above) times REACH_FACTOR
 function EVOLVE.reach(full) return (full and REACH_CHARGED or REACH) * EVOLVE.REACH_FACTOR end
-function EVOLVE.note(p, level)
-  if type(level) ~= "number" or level < EVOLVE.LEVEL or EVOLVE.has(p) then return end
+function EVOLVE.note(p, level)   -- (the fallback trigger only: with hod.mastery, EVOLVE.has reads the points)
+  if hod.mastery or type(level) ~= "number" or level < EVOLVE.LEVEL or EVOLVE.has(p) then return end
   hod.vars(p).grapplejack = true
   hod.log("info", string.format("tomba evolve: a sub-weapon cast at level %d (Lv%d): the blackjack is now the "
                                 .. "GrappleJack (reach x%d)", level, level + 1, EVOLVE.REACH_FACTOR))
@@ -550,6 +583,9 @@ PIG.item, PIG.index, PIG.type = PIG.lookup("pigbag")
 PIG.orange.item, PIG.orange.index, PIG.orange.type = PIG.lookup("orangebag")   -- (make_tomba_mod.py PIGBAG_ORANGE_ITEM)
 PIG.green.item, PIG.green.index, PIG.green.type = PIG.lookup("greenbag")   -- (make_tomba_mod.py PIGBAG_GREEN_ITEM)
 PIG.yellow.item, PIG.yellow.index, PIG.yellow.type = PIG.lookup("yellowbag")   -- (v36 PIGBAG_YELLOW_ITEM)
+for _, bag in ipairs({PIG, PIG.orange, PIG.green, PIG.yellow}) do   -- (v54: the GrappleJack's mastery read)
+  if bag.index then EVOLVE.BAG_INDEXES[#EVOLVE.BAG_INDEXES + 1] = bag.index end
+end
 
 -- ---- the slide (v31, user 2026-12-09): Simon's slide (anim 7, "slykuti") shows Tomba's 66-67-66 (make_tomba_mod.py
 -- TOMBA_ANIMS[7]), and the game slides him as it slides Simon. "If he slide kicks on a downward slope however, it
@@ -719,7 +755,7 @@ hod.on("input", function(p, held, pressed, released)
   if not g.phase and alive then                   -- X or Y holding the blackjack or a boomerang: that weapon's charge
     for slot = 0, 1 do
       local weapon, button = slot == 0 and in_x or in_y, EQUIP.BUTTONS[slot]
-      if weapon ~= "grapple" and bit(pressed, button) and can_charge(s, weapon) then
+      if weapon ~= "grapple" and bit(pressed, button) and can_charge(s, weapon, button) then
         s.phase, s.t, s.ticks, s.angle, s.full, s.full_t, s.whooshes = "charge", 0, 0, ABOVE, false, nil, nil
         s.weapon, s.button = weapon, button
         s.evolved = weapon == "blackjack" and EVOLVE.has(p)   -- (v38: the GrappleJack)
@@ -788,6 +824,9 @@ local MAX_MAP = 32             -- HoD Tools' limit (bh_rules.h kMaxBodyMap)
 local function set_body(p, s, want, in_air, first)
   if p.is_local ~= true and NET.draw_body(p, s, want) then return end   -- (v48: a copy on or just off the rope)
   local v = hod.vars(p)
+  if p.is_local ~= true and v.body_want == "hidden" then                 -- (v51 log: the game's body is back)
+    v.net_unhides = (v.net_unhides or 0) + 1
+  end
   if not want then
     if v.body_want == nil and v.body_stage == STAGE then return end
     v.body_want, v.body_map, v.body_stage = nil, nil, STAGE
@@ -1080,6 +1119,18 @@ local FLIGHT_MAX_TIME = 5      -- s: a flight that has not landed by then goes b
 local FLIGHT_FEET = {0, -5, 5} -- px across from his position where his feet look for a floor to land on (box 12 wide)
 local STATE_LOG_LINES = 30     -- capped log per stage while he hangs: his state, grounded flag, speed and frame
 local FLIGHT_LOG_LINES = 40    -- ... and its own cap for the flights after letting go (v15: the hang used them all)
+-- manifest 44 (user test 2026-12-14: "if Tomba jumps or falls out of a hang or swing, he floats above the ground instead of
+-- landing. Jumping again fixes it. Happens in chapter 14, not chapter 1"; the per-tick flight log above was used up
+-- before the floating flights): each flight's start and end get their own cap, and the ticks after a landing are
+-- watched and logged (state, grounded, his y, the cell code and shape kind under his feet)
+-- (one table: the script is at Lua's 200 locals in its main chunk)
+local LAND = {
+  END_LOG_LINES = 24,   -- capped per stage: a line when a flight starts and one when it ends
+  WATCH_TICKS = 20,     -- ticks after a landing the game is watched
+  LOG_LINES = 60,       -- capped per stage: a line per watched tick whose state/grounded/y changed
+  STUCK_TICKS = 4,      -- watched ticks with no grounding and no fall before he counts as floating
+  NUDGE_VY = 60,        -- px/s down given to a floating body, with the fall state (unverified in game)
+}
 -- While he hangs his speed up is written as HANG_VY, not 0: falling at 0 on a floor, the game grounded him and went
 -- fall -> landing -> fall each tick (user test v15 log: states 15 <-> 17, grounded; his landing sound repeating as a
 -- hum, the rope shaking). Rising a little, the game should not land him (unverified).
@@ -1142,7 +1193,7 @@ local function hang_pose(p, g)
     -- the peak the poses go by time, not angle (it hardly turns there): 8 * acos(-u) / pi is the swing's share of
     -- the half period gone, + 0.7 to land on the video's poses; ahead of the bottom they go by angle, 4.5 + 4 u.
     -- (A plain 169 + floor((u + 1) * 4) ran a pose behind the video on the way down: first v12 mock.)
-    local amp = swing_amp(g)
+    local amp = g.net_amp or swing_amp(g)     -- (v52: a copy's smoothed size, NET.hang)
     if amp >= SWING_STILL then
       local moving = sign(g.omega)
       if moving == 0 then moving = -sign(g.theta) end   -- (at a peak: about to swing back down)
@@ -1156,12 +1207,13 @@ local function hang_pose(p, g)
         local step = u < 0 and SWING_POSES * math.acos(-u) / math.pi + 0.7 or 4.5 + 4 * u
         k = SWING_FIRST + math.max(0, math.min(SWING_POSES - 1, math.floor(step)))
       end
-      if dir ~= (p.facing or 1) then k = -k end
+      if dir ~= (g.copy_facing or p.facing or 1) then k = -k end
     end
   end
-  local deg = -math.deg(g.theta) * (p.facing or 1)          -- (clockwise on screen, facing right: see the builder)
+  local deg = -math.deg(g.theta) * (g.copy_facing or p.facing or 1)   -- (clockwise on screen, facing right: builder)
   deg = math.floor(deg / ART.hang_step + 0.5) * ART.hang_step
   deg = math.max(-ART.hang_max, math.min(ART.hang_max, deg))
+  g.pose_k = k                          -- (v52: the pose number, for the copy swing log and mock_online 3e)
   return ART.hang[k][deg]
 end
 
@@ -1253,7 +1305,18 @@ local HITFX = {
   -- v49: every weapon of his (blackjack, grapplejack, boomerangs) hits for his ATK x this. User test v48 with the
   -- DebugMenu bag: the blackjack tap measured 95 DPS (the model's ~96 at ATK 60), about 56% of Simon's Vampire Killer
   -- (171, NOTES/weapon-dps.md). x1.75 puts the tap and the stone / iron boomerang near Simon on a neutral enemy (~168).
-  WEAPON_POWER = 1.75,
+  -- v52 (user bag test v51, every weapon at max mastery, no damage gear: blackjack 166, iron 159-169; Simon's whip
+  -- 50.4 at min mastery and 180 at max; Soma's best 313, Valmanway 243): Tomba at max mastery ~230 (between Simon's
+  -- and Soma's best), and at min mastery as Simon. His ATK (p.atk) is the growing row ATK (10 -> 60, Simon's whip
+  -- row) plus a STR term; Simon's 50.4 / 180 put that term at ~9.4 ATK. A hit is (p.atk - ATK_TRIM) x WEAPON_POWER:
+  -- min (19.4 - 5) / max (69.4 - 5) = 0.224 of 230 = ~51.5; max x (64.4 x 2.6) / (69.4 x 1.75) = 1.38 -> ~229.
+  -- The ATK the status screen shows stays Simon's. (NOTES/weapon-dps.md "v51 bag test / v52")
+  -- v56 (user 2026-12-14: "reduce the starting dps of all of tomba's weapons (at 0 mastery) by about half. They should
+  -- still scale to reach the current final dps at max mastery"): with Attack 19.0 at min and 68.3 at max
+  -- (NOTES/damage-formula.md), trim 13 makes min/max (19 - 13) / (68.3 - 13) = 0.108, half of v52's 0.221, and
+  -- power 2.97 keeps the max hit: 55.3 x 2.97 = 164.2 vs v52's 63.3 x 2.6 = 164.6. Blackjack ~50 -> ~25 at min, 230 kept.
+  WEAPON_POWER = 2.97,
+  ATK_TRIM = 13,
   TICKS = 13,             -- its life (the clip: 13 frames at 60 fps)
   DASHES = 16,            -- (the clip: 16, on the axes and every 22.5 deg)
   -- 0xRRGGBB tints of the white art (v33: hod.draw's tint is 0xRRGGBB); colours sampled from the clip
@@ -1307,23 +1370,102 @@ function HITFX.strike(p, t)
   return h
 end
 
+-- v55 (user test v54: "most of my hitboxes with the iron boomerang aren't registering on the punching bag"): a weapon
+-- that hits each enemy once (the boomerangs' r.seen) counted an enemy as hit when its strike was made, so a strike
+-- the game then refused (the target's repeat window, a guarding box) used up that throw's one hit. HITFX.confirm
+-- marks the enemy in `seen` only when the game's hit event names the strike.
+HITFX.confirm = {}   -- strike handle -> {seen = table, enemy = e, tick}
+
+-- the longest repeat window hod.strike takes: it raises "repeat must be a number from 0 to 2" past it (HoD Tools
+-- bh_strike; manifest 44's boomerang candle strike asked for 3 s and the error dropped every throw, test 2026-12-14c)
+HITFX.REPEAT_MAX = 2
+
+-- manifest 45: a strike at a place, untargeted, so a candle (sconce) there can take it. Candles only answer untargeted
+-- player strikes (tomba-landing-candles.md); a strike aimed at an enemy (target = e) never meets one. Made only where
+-- the shot meets no enemy box this tick, with the shot's own key (PIG.next_key: 1-3 share key 0's byte range) and a
+-- repeat window of HITFX.REPEAT_MAX, so an enemy that steps into it takes at most one such hit per window on top of its
+-- aimed one (unverified in game). shot: the boomerang or shell (holds candle_key).
+function HITFX.candle_strike(p, shot, x, y, hw, hh, power, elements)
+  shot.candle_key = shot.candle_key or PIG.next_key()
+  return HITFX.strike(p, {owner = p, x = x, y = y, hw = hw, hh = hh, power = power, life = 0.05, key = shot.candle_key,
+                          ["repeat"] = HITFX.REPEAT_MAX, elements = elements})
+end
+
+function HITFX.strike_once(p, t, seen)
+  local h = HITFX.strike(p, t)
+  if h then HITFX.confirm[h] = {seen = seen, enemy = t.target, tick = HITFX.tick} end
+  return h
+end
+
 function HITFX.on_hit(strike)
+  local c = strike and HITFX.confirm[strike]
+  if c then
+    HITFX.confirm[strike] = nil
+    c.seen[c.enemy] = true
+  end
   local e = strike and HITFX.at[strike]
   if not e then return end
   HITFX.at[strike] = nil
   HITFX.add(e.p, e.x, e.y, "TOMBA_HIT", true)   -- (deferred: no sound in the hit event, see HITFX.add)
 end
 
--- a weapon's point went into a block: the effect there
+-- v52 (user 2026-12-12: "make it so that all of Tombas weapons can hit through platforms"): what stops a weapon or
+-- a shot. Only walls: off the map (0xFF) or a non-slope code with the wall / ceiling bit 0x02 (solid 0x03, half blocks
+-- 0x23/0x33, water 0x0B/0x2B/0x3B), the rule of HoD Tools' hod.ray_cell (HODMOD_REFERENCE_FOR_AI.md; codes:
+-- README_DETAILS.md hit2, BEHAVIOUR_API_SPEC.md collision_shapes). Platforms 0x01/0x21/0x31/0x35, hazard-platform
+-- 0x05 and slopes 0x41+ let them through; solid() above counted every code with bits 0x05 (0x05, 0x35, rising
+-- slopes) as a block. His own moves (slide, grapple, box) keep solid().
+-- his weapons' ATK before WEAPON_POWER (v52: ATK_TRIM off p.atk, at least 1)
+function HITFX.atk(p)
+  return math.max(1, (p.atk or 1) - HITFX.ATK_TRIM)
+end
+
+function HITFX.blocks(c)
+  return c == 0xFF or (c < 0x40 and c & 0x02 ~= 0)
+end
+
+-- v53 (user test v52: "the platforms are still blocking the boomerangs"): the code rule above only knows stock cells.
+-- A HoD Tools collision shape (Level Editor shapes, the half/quarter block mod) has a room code 0x11-0x1F
+-- (BEHAVIOUR_API_SPEC.md collision_shapes "codes"), and 0x12/0x13/0x16/0x17/0x1A/0x1B/0x1E/0x1F carry the 0x02 bit,
+-- so v52 took such platforms for walls (unverified that this is the user's case: the wall log below tells). For a
+-- shape cell hod.cell_mask gives its kind and 16 row masks (rows[1] the top row, bit n = column n,
+-- HODMOD_REFERENCE_FOR_AI.md): only a "solid" shape stops a weapon, and only where its body has that pixel.
+HITFX.WALL_LOG_LINES = 6   -- capped per stage: which cell turned a weapon (code, shape kind)
+function HITFX.blocks_at(x, y)
+  local c = cell_at(x, y)
+  if c == 0xFF then return true, c end
+  local kind, _, rows = nil, nil, nil
+  if hod.cell_mask then kind, _, rows = hod.cell_mask(x, y) end
+  if kind then
+    if kind ~= "solid" or not rows then return false, c, kind end
+    local col, row = math.floor(x) % 16, math.floor(y) % 16
+    return (rows[row + 1] or 0) & (1 << col) ~= 0, c, kind
+  end
+  return HITFX.blocks(c), c
+end
+
+-- a weapon's point went into a wall: the effect there
 function HITFX.wall(p, x, y)
-  if solid(cell_at(x, y)) then HITFX.add(p, x, y, "TOMBA_WALL") return true end
-  return false
+  local blocked, c, kind = HITFX.blocks_at(x, y)
+  if not blocked then return false end
+  HITFX.add(p, x, y, "TOMBA_WALL")
+  local v = hod.vars(p)
+  if v.wall_log_stage ~= STAGE then v.wall_log_stage, v.wall_log = STAGE, 0 end
+  if v.wall_log < HITFX.WALL_LOG_LINES then
+    v.wall_log = v.wall_log + 1
+    hod.log("info", string.format("tomba wall: weapon stopped at (%d, %d), cell 0x%02X, shape %s",
+                                  math.floor(x), math.floor(y), c or 0, tostring(kind or "stock")))
+  end
+  return true
 end
 
 function HITFX.draw(p)
   HITFX.tick = HITFX.tick + 1
   for h, e in pairs(HITFX.at) do
     if HITFX.tick - e.tick > HITFX.KEEP_TICKS then HITFX.at[h] = nil end
+  end
+  for h, c in pairs(HITFX.confirm) do
+    if HITFX.tick - c.tick > HITFX.KEEP_TICKS then HITFX.confirm[h] = nil end
   end
   local list = HITFX.lists[p]
   if not list or #list == 0 then return end
@@ -1477,12 +1619,18 @@ local function state_log(p)
                                 tostring(y and math.floor(y)), tostring(top and math.floor(top))))
 end
 
--- capped log (FLIGHT_LOG_LINES per stage) of a flight after letting go: every tick, with why it ended
+-- capped log (FLIGHT_LOG_LINES per stage) of a flight after letting go: every tick, with why it ended. A line with a
+-- why (start, landing, end) has its own cap, LAND.END_LOG_LINES, so late flights still show how they ended (manifest 44)
 local function flight_log(p, why, f)
   local v = hod.vars(p)
-  if v.flight_log_stage ~= STAGE then v.flight_log_stage, v.flight_log = STAGE, 0 end
-  if v.flight_log >= FLIGHT_LOG_LINES then return end
-  v.flight_log = v.flight_log + 1
+  if v.flight_log_stage ~= STAGE then v.flight_log_stage, v.flight_log, v.flight_end_log = STAGE, 0, 0 end
+  if why then
+    if v.flight_end_log >= LAND.END_LOG_LINES then return end
+    v.flight_end_log = v.flight_end_log + 1
+  else
+    if v.flight_log >= FLIGHT_LOG_LINES then return end
+    v.flight_log = v.flight_log + 1
+  end
   local frame = p.body and p.body.frame
   hod.log("info", string.format("tomba flight: %s t %.2f pos (%.0f, %.0f) v (%.0f, %.0f) state %s grounded %s frame %s",
                                 why or "fly", f.t, f.x, f.y, f.vx, f.vy, tostring(hod.get(p, "state")),
@@ -1534,13 +1682,95 @@ local function box_clear(x, y)                     -- his box (BOX_PROBES) at po
   return true
 end
 
--- the floor top his feet cross falling from y to ny at x (under his middle or either side of his box), else nil
+-- a cell he can land on at (x, y): a stock floor code, or a HoD Tools collision shape (Level Editor shapes, the
+-- half/quarter block mod: room codes 0x11-0x1F, BEHAVIOUR_API_SPEC.md collision_shapes) whose kind is solid or a
+-- platform. Returns it and the cell code (and the shape kind, for the logs)
+function LAND.cell(x, y)
+  local c = cell_at(x, y)
+  local kind = nil
+  if c ~= 0 and hod.cell_mask then kind = hod.cell_mask(x, y) end
+  if kind then return kind ~= "hazard", c, kind end
+  return floor_at(c), c
+end
+
+-- the floor's surface in the cell whose top is top, at x: the game's own floor push-out from the cell's bottom row
+-- (hod.floor_push: below 0 = the floor is that far up; HODMOD_REFERENCE_FOR_AI.md "The floor below a point"), so a
+-- slope or a half block lands him on its real surface. v15-v43 always took the cell top (unverified that this is the
+-- chapter 14 float: the landing watch below tells). No push there (nil or 0): the cell top, as before.
+function LAND.surface(x, top)
+  local push = hod.floor_push and hod.floor_push(x, top + CELL - 1)
+  if push and push < 0 and push >= -CELL then return top + CELL - 1 + push end
+  return top
+end
+
+-- the floor surface his feet cross falling from y to ny at x (under his middle or either side of his box; the highest
+-- of them), else nil. Every cell from y down to ny is looked at (v15-v43 only ny's cell, so a surface lower in the
+-- cell above was missed)
+-- Second result: that surface's cell top when it lies inside the cell (a slope or part block), else nil.
 local function floor_crossed(x, y, ny)
+  local best, best_top = nil, nil
   for _, ox in ipairs(FLIGHT_FEET) do
-    local top = math.floor(ny / CELL) * CELL
-    if top >= y and floor_at(cell_at(x + ox, ny)) and not solid(cell_at(x + ox, top - 1)) then return top end
+    local fx = x + ox
+    for top = math.floor(y / CELL) * CELL, math.floor(ny / CELL) * CELL, CELL do
+      if LAND.cell(fx, top) then
+        if not solid(cell_at(fx, top - 1)) then
+          local surface = LAND.surface(fx, top)
+          if surface >= y and surface <= ny and (not best or surface < best) then
+            best, best_top = surface, (surface > top) and top or nil
+          end
+        end
+        break                                       -- (this foot's first floor going down)
+      end
+    end
   end
-  return nil
+  return best, best_top
+end
+
+-- manifest 45 (PC log 2026-12-14_01-15-39, all 6 chapter 14 landings): held on a surface inside a slope cell (codes
+-- 0x81/0xA1/0x31/0x03, surfaces 255-295, never a cell top), the game lifted him exactly one cell (16 px) on its next
+-- update, into the empty cell above, and he floated there until LAND.watch_step's recovery (fall state + speed down)
+-- let the game's own fall land him: it did every time ("he lands fine now", user). So a landing on such a surface is
+-- handed to the game the same way at once: him at the empty row just above the slope cell (top - 1, checked not
+-- solid by floor_crossed), the fall state, his own fall speed, no anchor hold. Why the game lifts him is not known.
+function LAND.hand_to_game(p, f, top)
+  f.y = top - 1
+  hod.anchor(p, f.x + f.x_off, f.y, 1 / 60)
+  keep_falling(p)
+  hod.set(p, "velocity.x", 0)
+  hod.set(p, "velocity.y", math.max(LAND.NUDGE_VY, f.vy))
+end
+
+-- manifest 44: the ticks after a landing (LAND.WATCH_TICKS): a capped log of what the game does with him, and if he neither
+-- grounds nor falls for LAND.STUCK_TICKS once the anchor is gone (the chapter 14 float), the fall state and a little
+-- speed down so the game's own fall lands him (a recovery for a cause not yet found: the log says which cell it was)
+function LAND.watch_step(p, g)
+  local w = g.land_watch
+  w.ticks = w.ticks + 1
+  local st, grounded = hod.get(p, "state"), hod.get(p, "grounded")
+  local y, vy = hod.get(p, "y"), hod.get(p, "velocity.y")
+  local fx = p.feet_x or w.x
+  local _, code, kind = LAND.cell(fx, (y or w.y) + 1)
+  local v = hod.vars(p)
+  if v.land_log_stage ~= STAGE then v.land_log_stage, v.land_log, v.land_log_key = STAGE, 0, nil end
+  local key = string.format("%s/%s/%s", tostring(st), tostring(grounded), tostring(y and math.floor(y)))
+  if key ~= v.land_log_key and v.land_log < LAND.LOG_LINES then
+    v.land_log_key, v.land_log = key, v.land_log + 1
+    hod.log("info", string.format("tomba land: tick %d state %s grounded %s y %s vy %s surface %.0f cell 0x%02X %s",
+                                  w.ticks, tostring(st), tostring(grounded), tostring(y and math.floor(y)),
+                                  tostring(vy and math.floor(vy)), w.y, code or 0, kind or "stock"))
+  end
+  if grounded or (st and st >= STATE_HURT_FIRST and st <= STATE_DEATH) then g.land_watch = nil return end
+  if w.ticks > 2 and y and w.last_y and math.abs(y - w.last_y) < 0.5 then w.still = w.still + 1 else w.still = 0 end
+  w.last_y = y
+  if w.still >= LAND.STUCK_TICKS then
+    hod.log("info", string.format("tomba land: floating at y %.0f (state %s): fall state and %d px/s down", y,
+                                  tostring(st), LAND.NUDGE_VY))
+    keep_falling(p)
+    hod.set(p, "velocity.y", LAND.NUDGE_VY)
+    g.land_watch = nil
+    return
+  end
+  if w.ticks >= LAND.WATCH_TICKS then g.land_watch = nil end
 end
 
 -- the script's flight after letting go: each tick his position (hod.anchor, applied after the game's own update) and
@@ -1548,6 +1778,7 @@ end
 -- grounding him while he falls: the anchor goes, the game stands him there), on a hit or death (the game's own
 -- knock-back), or after FLIGHT_MAX_TIME. Walls stop his speed across, a ceiling his speed up.
 local function flight_step(p, g, dt)
+  if g.land_watch then LAND.watch_step(p, g) end
   local f = g.flight
   if not f then return end
   local st = hod.get(p, "state")
@@ -1587,7 +1818,16 @@ local function flight_step(p, g, dt)
   if not box_clear(nx, f.y) then nx, f.vx = f.x, 0 end            -- (a wall)
   local ny = f.y + (f.vy + nvy) / 2 * dt
   if nvy < 0 and not box_clear(nx, ny) then ny, nvy = f.y, 0 end   -- (a ceiling)
-  local landed = nvy >= 0 and floor_crossed(nx, f.y, ny)
+  local landed, slope_top = nil, nil
+  if nvy >= 0 then landed, slope_top = floor_crossed(nx, f.y, ny) end
+  if slope_top then                                -- (manifest 45: a slope surface: the game's own fall lands him)
+    f.x, f.vy = nx, nvy
+    LAND.hand_to_game(p, f, slope_top)
+    flight_log(p, "handed to the game's fall", f)
+    g.flight = nil
+    g.land_watch = {ticks = 0, still = 0, x = f.x, y = landed}
+    return
+  end
   if landed then ny = landed end
   f.x, f.y, f.vy = nx, ny, nvy
   if not f.top and f.vy >= 0 then                 -- (past the top of the jump: the game's fall frames)
@@ -1602,6 +1842,7 @@ local function flight_step(p, g, dt)
     hod.set(p, "velocity.y", 0)                    -- game's own landing takes him)
     hod.set(p, "velocity.x", 0)
     g.flight = nil
+    g.land_watch = {ticks = 0, still = 0, x = f.x, y = f.y}
   end
 end
 
@@ -2008,8 +2249,12 @@ end
   -- disc, NOTES tomba-mod.md), spun as they fly. The flame is the grapplejack's red swing trail (A006 TIM 2).
   local RANG = {
     wood = {points = 2, max_out = 1},
-    stone = {points = 3, max_out = 2},
+    stone = {points = 3, max_out = 3},   -- (v53, user: "make the stone boomerang work the same way" as iron)
     iron = {points = 4, max_out = 3},
+    -- v53 (user test v52: "pressing one attack button throws 2 iron boomerangs at a time ... it should only create
+    -- one at a time with the ability to have up to 3 out at once per equipped weapon"): v52's pair (the other slot's
+    -- boomerang thrown alongside) is gone; max_out now counts per button (r.slot), so iron in X and in Y can have
+    -- three out each, one per press.
   }
   -- v27 (user: "Have all the new weapons mimic the old simon whip ATK stats for now"): every boomerang hits for his
   -- attack x 1, as the blackjack; their rows keep Simon's whip ATK (make_tomba_mod.ITEM_STATS_KEPT). The old per-kind
@@ -2021,7 +2266,13 @@ end
   -- blackjack's tap about 1.6 (NOTES/weapon-dps.md "Tomba weapons"). POWER x 1.5 hits = the blackjack's 1.6: the
   -- same DPS on a neutral enemy, more on a weak one. The wood stays the weakest (x1).
   local RANG_POWER_FACTOR = 1.0
-  local RANG_KIND_POWER = {wood = 1.0, stone = 1.07, iron = 1.07}
+  -- v50 (user test v49: iron 203 DPS on the bag while every other throw was refused by the 1.5 hits/s cap): each
+  -- throw now hits (mock 10b: up to 3 throws a second, 12 hits where v49 gave 7), so stone/iron per hit x 0.42
+  -- (1.07 -> 0.45) aims at Simon's ~171 (NOTES/weapon-dps.md). Wood (one out, ~1.25 a second) was not capped: kept.
+  -- v53 (user test v52: spamming iron reached ~260 on the bag, "it doesn't need to change"; each press then threw
+  -- an iron plus a pair at x0.65 = x1.65 a press). With one boomerang a press, iron x1.65 (0.45 -> 0.74) keeps a
+  -- press's damage, so the same spam stays ~260. Stone (now three out too) "slightly less": 0.70 (~245).
+  local RANG_KIND_POWER = {wood = 1.0, stone = 0.70, iron = 0.74}
   local RANG_ELEMENTS = {wood = hod.elements.strike, stone = hod.elements.strike | hod.elements.ice,
                          iron = hod.elements.strike | hod.elements.fire}
   local RANG_REACH = 83          -- art px on a tap: "only slightly farther than the blackjack" (REACH 72 x 1.15)
@@ -2038,11 +2289,16 @@ end
   local RANG_MAX_TIME = 3        -- s: one still out by then (he warped away?) is dropped
   local RANG_SPIN = 2 * math.pi * 4      -- rad/s it spins in flight
   local RANG_HIT_HALF = 8        -- half size of its hit box (the icons are 16 to 19 px)
-  -- hod.strike keys: the API takes 0-3 (strikes with one key share an enemy's repeat window; the blackjack has 0). v21
-  -- passed 101-132, which raised on every throw (user test v21: they charged but never flew; log: "key must be a
-  -- number from 0 to 3"). Each throw takes the next of 1-3 not in the air, so iron's three have one each.
-  local RANG_KEY_FIRST, RANG_KEY_LAST = 1, 3
-  local RANG_REPEAT = 2          -- s an enemy is safe from the same key after a hit (2: the API's most)
+  -- hod.strike keys (strikes with one key share an enemy's repeat window; the blackjack and the slide have 0, the
+  -- pig bags 8-127: PIG.KEY_FIRST). v21's 101-132 raised under the old 0-3 limit (user test v21). Each throw takes
+  -- the next of 1-7 not in the air. v50 (user test v49: "skipping every other throw ... Each boomerang should be a
+  -- unique hitbox"): RANG_REPEAT was 2 s over three keys, so a throw reusing a key within 2 s of its last hit was
+  -- refused by the game. Now the script alone keeps a throw to one hit per enemy (r.seen); the window only has to
+  -- outlast the strike's own life (0.1 s), and seven keys leave every throw in the air a key of its own.
+  local RANG_KEY_FIRST, RANG_KEY_LAST = 1, 7
+  local RANG_REPEAT = 0.15       -- s: just over a strike's life (rang_strike: life 0.1): one hit per strike
+  local RANG_RETRY = 0.12        -- s: a strike the game has not confirmed (HITFX.confirm) by now is made again (its
+                                 -- life is 0.1; under RANG_REPEAT, so a late-confirmed hit's key still refuses a copy)
   local RANG_TRAIL_FULL = 6      -- px a tick (360 px/s) at which the trail is full length; slower, shorter (v22)
   local RANG_TRAIL_STRETCH = 1.2 -- the stone's blue trail's length times its art
   local SPARKLE_EVERY = 2        -- ticks between the stone's sparkles ...
@@ -2068,16 +2324,19 @@ end
     return EQUIP.weapon(p, 0)
   end
 
-  local function rangs_out(s, kind)
+  -- boomerangs of this kind in the air from this button (v53: each equipped slot has its own max_out)
+  local function rangs_out(s, kind, slot)
     local n = 0
-    for _, r in ipairs(s.rangs or {}) do if r.phase and r.kind == kind then n = n + 1 end end
+    for _, r in ipairs(s.rangs or {}) do
+      if r.phase and r.kind == kind and r.slot == slot then n = n + 1 end
+    end
     return n
   end
 
   -- a weapon may start its charge: the blackjack while he holds nothing, a boomerang while fewer than its count are out
-  function can_charge(s, weapon)
+  function can_charge(s, weapon, button)
     if weapon == "blackjack" then return not s.phase end
-    return (not s.phase or s.phase == "thrown") and rangs_out(s, weapon) < RANG[weapon].max_out
+    return (not s.phase or s.phase == "thrown") and rangs_out(s, weapon, button) < RANG[weapon].max_out
   end
 
   
@@ -2134,6 +2393,12 @@ end
   function throw_rang(p, s, pose)
     local v = AIM_VECTOR[s.aim]
     local hx, hy = hand(p, pose)
+    local f = p.facing or 1
+    RANG.add(p, s, s.weapon, hx, hy, v[1] * f, v[2], s.button)
+  end
+
+  -- one boomerang into the air (kind, from the hand along dx/dy; slot: the button that threw it, v53)
+  function RANG.add(p, s, kind, hx, hy, dx, dy, slot)
     local in_air, span = {}, RANG_KEY_LAST - RANG_KEY_FIRST + 1
     for _, o in ipairs(s.rangs or {}) do if o.phase then in_air[o.key] = true end end
     local last = (s.rang_key or RANG_KEY_LAST) - RANG_KEY_FIRST
@@ -2143,33 +2408,39 @@ end
       if not in_air[k] then key = k break end
     end
     s.rang_key = key
-    local r = {kind = s.weapon, phase = "out", t = 0, ticks = 0, life = 0, x = hx, y = hy, from_x = hx, from_y = hy,
-               dir_x = v[1] * (p.facing or 1), dir_y = v[2], mx = 0, my = 0, vel = 0, sparks = {},
+    local r = {kind = kind, phase = "out", t = 0, ticks = 0, life = 0, x = hx, y = hy, from_x = hx, from_y = hy,
+               dir_x = dx, dir_y = dy, mx = 0, my = 0, vel = 0, sparks = {}, slot = slot,
                reach = s.full and RANG_REACH_CHARGED or RANG_REACH,
                out_time = s.full and RANG_OUT_TIME_CHARGED or RANG_OUT_TIME, key = key, full = s.full}
     s.rangs = s.rangs or {}
     s.rangs[#s.rangs + 1] = r
-    rang_log(p, "threw %s (%d out, %s)", r.kind, rangs_out(s, r.kind), s.full and "charged" or "tap")
+    rang_log(p, "threw %s (%d out from button %s, %s)", r.kind, rangs_out(s, r.kind, slot), tostring(slot),
+             s.full and "charged" or "tap")
   end
 
   -- one tick of a boomerang in the air; false once caught (or dropped)
-  -- v49 (user test v48, DebugMenu bag: the iron boomerang 544 DPS, about 8 hits a second where RANG_REPEAT's 2 s x 3
-  -- keys should allow 1.5; the blackjack, one hit a swing, measured as modelled). The game's repeat window did not
-  -- hold a boomerang's strike, re-made every tick, to one hit, so the script counts its own hits, as PIG.pierce does:
-  -- each throw hits an enemy once (r.seen), and one enemy takes at most one of his boomerang hits every RANG_HIT_GAP s
-  -- (s.rang_last_hit, by his own clock s.rang_clock). The thrower's machine only (HITFX.strike checks too).
-  local RANG_HIT_GAP = 1 / 1.5
+  -- v49 (user test v48, DebugMenu bag: the iron boomerang 544 DPS, about 8 hits a second: the game's repeat window
+  -- did not hold a strike re-made every tick to one hit), so the script counts its own hits, as PIG.pierce does: each
+  -- throw strikes an enemy once (r.seen), aimed at it. v50: v49 also let one enemy take only one of his boomerang
+  -- hits every 2/3 s across all boomerangs, which dropped every other throw (user test v49): gone, each throw is its
+  -- own hit box. The thrower's machine only (HITFX.strike checks too).
+  -- v55: an enemy counts as hit only once the game confirms it (HITFX.strike_once); until then a strike is made again
+  -- every RANG_RETRY while the boomerang meets it, and guarding boxes (no damage) are passed over.
   local function rang_strike(p, s, r, x, y, half, power)
     if p.is_local ~= true then return end
-    r.seen = r.seen or {}
-    s.rang_last_hit = s.rang_last_hit or {}
-    for _, box in ipairs(hod.enemy_boxes{x = x, y = y, hw = half, hh = half} or {}) do
+    r.seen, r.tried = r.seen or {}, r.tried or {}
+    local boxes = hod.enemy_boxes{x = x, y = y, hw = half, hh = half} or {}
+    -- manifest 44 (user test 2026-12-14: weapons do not break candles): a strike aimed at an enemy (target = e) hits only
+    -- that enemy, so the boomerangs never met a candle. Where the boomerang meets no enemy box this tick it also
+    -- strikes the place, untargeted, for a candle to find (HITFX.candle_strike; manifest 45: 2 s window, 44's 3 s
+    -- made hod.strike raise and no boomerang was thrown)
+    if #boxes == 0 then HITFX.candle_strike(p, r, x, y, half, half, power, RANG_ELEMENTS[r.kind]) end
+    for _, box in ipairs(boxes) do
       local e = box.enemy
-      local last = e and s.rang_last_hit[e]
-      if e and not r.seen[e] and not (last and (s.rang_clock or 0) - last < RANG_HIT_GAP) then
-        r.seen[e], s.rang_last_hit[e] = true, s.rang_clock or 0
-        HITFX.strike(p, {owner = p, x = x, y = y, hw = half, hh = half, power = power, life = 0.1, target = e,
-                         key = r.key, ["repeat"] = RANG_REPEAT, elements = RANG_ELEMENTS[r.kind]})
+      if e and not box.guard and not r.seen[e] and (r.tried[e] or -1) <= r.life then
+        r.tried[e] = r.life + RANG_RETRY
+        HITFX.strike_once(p, {owner = p, x = x, y = y, hw = half, hh = half, power = power, life = 0.1, target = e,
+                              key = r.key, ["repeat"] = RANG_REPEAT, elements = RANG_ELEMENTS[r.kind]}, r.seen)
       end
     end
   end
@@ -2205,7 +2476,7 @@ end
     r.mx, r.my, r.x, r.y = x - r.x, y - r.y, x, y
     if r.life > RANG_MAX_TIME then rang_log(p, "dropped %s (out %.1f s)", r.kind, r.life) return false end
     rang_strike(p, s, r, x, y, RANG_HIT_HALF * sx,
-                math.max(1, math.floor((p.atk or 1) * HITFX.WEAPON_POWER * RANG_POWER_FACTOR
+                math.max(1, math.floor(HITFX.atk(p) * HITFX.WEAPON_POWER * RANG_POWER_FACTOR
                                        * (RANG_KIND_POWER[r.kind] or 1) * (r.full and CHARGED_POWER or 1))))
     if r.kind == "iron" and r.ticks % FLAME_EVERY == 0 then add_puff(s, x, y) end
     if r.kind == "stone" and r.ticks % SPARKLE_EVERY == 0 then
@@ -2226,10 +2497,6 @@ end
       if s.charge_ticks % FLAME_EVERY == 0 then add_puff(s, s.charge_x, s.charge_y) end
     else
       s.charge_x, s.charge_ticks = nil, 0
-    end
-    s.rang_clock = (s.rang_clock or 0) + dt
-    for e, last in pairs(s.rang_last_hit or {}) do      -- (only enemies he hit: a handful)
-      if s.rang_clock - last >= RANG_HIT_GAP then s.rang_last_hit[e] = nil end
     end
     local keep = {}
     for _, r in ipairs(s.rangs or {}) do
@@ -2277,7 +2544,8 @@ end)()
 -- effects (his machine's hit event only).
 -- A message: bits 13-15 its kind, bits 0-12 its payload:
 --   CHARGE 1, THROW 2, QUICK 6 (charge and throw at once): bits 0-2 the weapon (NET.WEAPONS), bit 3 crouched,
---     bits 4-5 the aim (NET.AIMS), bit 6 fully charged (THROW, QUICK), bit 7 the blackjack or the grapple is the GrappleJack (v38, grapple v39)
+--     bits 4-5 the aim (NET.AIMS), bit 6 fully charged (THROW, QUICK), bit 7 the blackjack or the grapple is the GrappleJack (v38, grapple v39); bits 8-9
+--     unused (v52's boomerang pair, removed in v53; a v52 sender's bits are ignored)
 --   HOOK 3: where the gem hooked, from the throw's start: bits 0-6 along its direction, bits 7-12 across it (signed),
 --     both in NET.UNIT px (the reach is at most 162 px charged; a magnet point is at most MAGNET_REACH 24 off the line)
 --   LET_GO 4: bit 0 jumped
@@ -2313,10 +2581,43 @@ NET = {
   FLY_SNAP = 64,             -- v48: px: further out than this, the drawn place jumps to the measured one
   FLY_TIME = 1.5,            -- v48: s the copy draws him itself after a let-go, at most
   FLY_GROUND_TICKS = 2,      -- v48: ticks grounded that end it (he landed: the game's body again)
-  CLIMB_SPEED = 12,    -- px/s the rope must shorten or lengthen, with a slow swing, for the climb poses
-  CLIMB_OMEGA = 0.6,   -- rad/s: a swing slower than this counts as none for the climb poses
+  FACING_HOLD = 6,     -- v50: ticks a copy's synced facing must hold a new way before its hang pose turns (the
+                       -- synced facing may flicker; user test v49: frames still swap on the other screen)
+  -- v51 diagnostic (user test v50: "still looks crazy as he swings for the other players"): the copy's own
+  -- drawn body is tinted this colour (0xRRGGBB), so the other screen shows which Tomba is ours (tinted) and
+  -- whether the game's body still shows too (untinted). nil turns it off. Remove once the swing is right.
+  DEBUG_TINT_COPY = nil,     -- v52: off (v51 showed the blue copy is the drawn one; v52 fixed its poses)
+  -- v52 (user test v51, video TombaCrazyBlueSwing.mp4: only the blue copy shows, its poses jump between the leg
+  -- swing, curled and climb/turn poses near every peak). The copy's synced position falls by the game's gravity
+  -- between network positions (log: vy 27..76 on the rope) and its measured rope length jumps ~4 px a tick, so
+  -- the per-tick length speed read 100+ px/s (climb poses whenever the swing was slow, i.e. at every peak), and the
+  -- pendulum's speed sign wobbled at the peaks and bottom (each wobble a turn pose 177/178 and a mirrored pose).
+  CLIMB_SPEED = 25,    -- px/s the SMOOTHED rope length must change, with a slow swing, for the climb poses (his
+                       -- climb is 60 art px/s: CLIMB_SPEED in the grapple constants)
+  CLIMB_LEN_SMOOTH = 0.15, -- v52: share of each new measured length the smoothed length takes
+  CLIMB_RATE_SMOOTH = 0.1, -- v52: share of each new length speed (of the smoothed length) the climb speed takes
+  CLIMB_HOLD = 6,      -- v52: ticks the climb test must pass in a row before the climb poses show
+  DIR_MIN_OMEGA = 0.3, -- v52: rad/s: the copy's pendulum must move faster than this for its way to count
+  DIR_HOLD = 4,        -- v52: ticks a new swing way must hold before the copy turns (turn pose, mirror)
+  AMP_SMOOTH = 0.08,   -- v52: share of each tick's swing size (from the pendulum's energy) the shown size takes
   LOG_LINES = 16,      -- capped log per stage: messages sent and received (each machine's hodproxy.log)
 }
+
+-- v50: the copy's facing for its hang pose and draw: the synced facing, taken only once it has held a new way for
+-- NET.FACING_HOLD ticks (hang_pose mirrors the pose and turns its angle by the facing, so a flickering synced
+-- facing would swap mirrored poses). Flips of the synced facing are counted for the copy swing log.
+function NET.latch_facing(p, g)
+  local f = p.facing or 1
+  local v = hod.vars(p)
+  if v.net_facing_seen and f ~= v.net_facing_seen then v.net_facing_flips = (v.net_facing_flips or 0) + 1 end
+  v.net_facing_seen = f
+  if not g.copy_facing or f == g.copy_facing then
+    g.copy_facing, g.copy_facing_ticks = g.copy_facing or f, 0
+    return
+  end
+  g.copy_facing_ticks = (g.copy_facing_ticks or 0) + 1
+  if g.copy_facing_ticks >= NET.FACING_HOLD then g.copy_facing, g.copy_facing_ticks = f, 0 end
+end
 
 function NET.log(p, fmt, ...)
   local v = hod.vars(p)
@@ -2479,8 +2780,24 @@ function NET.fly(p, g, dt)
     local x, y = x0 + dx * i / steps, y0 + dy * i / steps
     local lx, ly = x0 + dx * (i - 1) / steps, y0 + dy * (i - 1) / steps
     local mx, my = magnet_near(g, lx, ly, x, y)
-    if mx or hookable(cell_at(x, y)) then
-      g.gx, g.gy, g.phase, g.t = mx or lx, my or ly, "wait", 0
+    if mx then
+      g.gx, g.gy, g.phase, g.t = mx, my, "wait", 0
+      return
+    end
+    if hookable(cell_at(x, y)) then
+      -- v53 (user test v52: "if I throw the grapple at a wall ... it lingers at the wall for a while before coming
+      -- back. This only happens on the spare test instance"): v34-v52 waited WAIT_TIME at every block, but his
+      -- machine (fly) only hooks a block above his hand met from below; a wall or a floor yanks at once there and
+      -- sends no message. The copy now runs the same test: only a place his machine could hook waits for HOOK.
+      local hx, hy = hand(p, ART.throw[g.stance][g.aim])
+      if ly <= hy - HOOK_ABOVE * (p.scale_y or 1) and from_below(lx, ly, x, y) then
+        g.gx, g.gy, g.phase, g.t = lx, ly, "wait", 0
+      else
+        g.gx, g.gy = lx, ly
+        g.phase, g.t, g.turn_x, g.turn_y = "yank", 0, lx, ly
+        HITFX.add(p, lx, ly, "TOMBA_WALL")
+        g.slash_ticks, g.slash_x, g.slash_y = -SLASH_DELAY, lx, ly
+      end
       return
     end
   end
@@ -2499,6 +2816,7 @@ function NET.hook(p, g)
   g.phase, g.ax, g.ay, g.gx, g.gy, g.t, g.ticks = "hang", ax, ay, ax, ay, 0, 0
   g.climb_ticks, g.stopped, g.swing_dir, g.turn_ticks, g.turn_dir = nil, false, nil, 0, nil
   g.len, g.theta, g.omega, g.net_x, g.net_y, g.net_dt = nil, nil, 0, nil, nil, 0
+  g.net_amp, g.net_len_slow, g.net_len_rate, g.net_climb_hold, g.net_dir_ticks, g.net_turns = nil, nil, 0, 0, 0, 0
   g.burst = {ticks = 0, x = ax, y = ay}
   hod.sound("TOMBA_WALL", ax, ay)
 end
@@ -2552,8 +2870,10 @@ function NET.draw_body(p, s, want)
     v.body_want, v.body_map, v.body_stage = "hidden", nil, STAGE
     hod.body_override(p, {hide = true})
   end
-  draw_part(p, frame, d.x, d.y, {flip = (p.facing or 1) < 0, scale_x = p.scale_x or 1, scale_y = p.scale_y or 1,
-                                 relative = "after_body"})
+  if frame ~= v.net_drawn_frame then v.net_pose_changes = (v.net_pose_changes or 0) + 1 end   -- (v51 log)
+  v.net_drawn_frame = frame
+  draw_part(p, frame, d.x, d.y, {flip = (d.facing or p.facing or 1) < 0, scale_x = p.scale_x or 1, scale_y = p.scale_y or 1,
+                                 relative = "after_body", tint = NET.DEBUG_TINT_COPY})
   return true
 end
 
@@ -2574,6 +2894,7 @@ function NET.hang(p, g, dt)
   g.ticks = g.ticks + 1
   if dt <= 0 then return end
   local fresh = p.feet_x ~= g.net_x or p.feet_y ~= g.net_y       -- (a new position from the network this tick)
+  NET.latch_facing(p, g)
   g.net_x, g.net_y = p.feet_x, p.feet_y
   if not g.theta then
     g.len, g.theta, g.omega, g.net_dt = len, theta, 0, 0
@@ -2592,22 +2913,40 @@ function NET.hang(p, g, dt)
       g.theta = g.theta + miss * NET.SWING_FOLLOW
       g.omega = g.omega + miss / math.max(dt, g.net_dt) * NET.SWING_SPEED_FOLLOW
     end
-    local len_speed = (len - g.len) / math.max(dt, g.net_dt)
-    climbing = math.abs(len_speed) > NET.CLIMB_SPEED and math.abs(g.omega) < NET.CLIMB_OMEGA
+    -- v52: the climb test reads a smoothed length's smoothed speed and must pass NET.CLIMB_HOLD ticks in a row
+    -- (v34-v51 read the raw per-position speed: the drift's ~4 px steps passed it at every slow peak)
+    local step_dt = math.max(dt, g.net_dt)
+    local slow = g.net_len_slow or len
+    g.net_len_slow = slow + (len - slow) * NET.CLIMB_LEN_SMOOTH
+    g.net_len_rate = (g.net_len_rate or 0) + ((g.net_len_slow - slow) / step_dt - (g.net_len_rate or 0))
+                     * NET.CLIMB_RATE_SMOOTH
+    -- (no slow-swing test since v52: his machine shows the climb poses whenever he climbs, and a copy's pendulum
+    -- wobbles hardest on a short rope, where the same noise is the biggest angle: mock_online 3e real climb)
+    climbing = math.abs(g.net_len_rate) > NET.CLIMB_SPEED
+    g.net_climb_hold = climbing and (g.net_climb_hold or 0) + 1 or 0
     g.len = g.len + (len - g.len) * (len < g.len and NET.LEN_FOLLOW or NET.LEN_GROW_FOLLOW)
     g.net_dt = 0
-    g.climb_ticks = climbing and (g.climb_ticks or 0) + 1 or nil
+    g.climb_ticks = g.net_climb_hold >= NET.CLIMB_HOLD and (g.climb_ticks or 0) + 1 or nil
   elseif g.climb_ticks then
     g.climb_ticks = g.climb_ticks + 1                              -- (a held position keeps the climb going)
   end
-  -- the way he swings, and the turn pose when it changes at a peak (as grapple_update on his machine)
+  -- the way he swings, and the turn pose when it changes at a peak (as grapple_update on his machine). v52: the
+  -- copy's way changes only once its pendulum moves the new way faster than NET.DIR_MIN_OMEGA for NET.DIR_HOLD
+  -- ticks, and the swing size the pose is picked by is smoothed (both wobbled with the synced position's noise)
+  g.net_amp = (g.net_amp or swing_amp(g)) + (swing_amp(g) - (g.net_amp or swing_amp(g))) * NET.AMP_SMOOTH
   g.turn_ticks = math.max(0, (g.turn_ticks or 0) - 1)
-  local moving = sign(g.omega)
-  if moving ~= 0 then
-    if g.swing_dir and moving ~= g.swing_dir and swing_amp(g) >= SWING_STILL then
-      g.turn_ticks, g.turn_dir = TURN_POSE_TICKS + FACE_TICKS, g.swing_dir
+  local moving = math.abs(g.omega) > NET.DIR_MIN_OMEGA and sign(g.omega) or 0
+  if moving ~= 0 and moving ~= g.swing_dir then
+    g.net_dir_ticks = (g.net_dir_ticks or 0) + 1
+    if not g.swing_dir or g.net_dir_ticks >= NET.DIR_HOLD then
+      if g.swing_dir and g.net_amp >= SWING_STILL then
+        g.turn_ticks, g.turn_dir = TURN_POSE_TICKS + FACE_TICKS, g.swing_dir
+        g.net_turns = (g.net_turns or 0) + 1
+      end
+      g.swing_dir, g.net_dir_ticks = moving, 0
     end
-    g.swing_dir = moving
+  else
+    g.net_dir_ticks = 0
   end
   local v = hod.vars(p)                                            -- (capped: 8 lines a stage, every 15th tick)
   if v.hang_log_stage ~= STAGE then v.hang_log_stage, v.hang_log, v.hang_fresh = STAGE, 0, 0 end
@@ -2615,9 +2954,14 @@ function NET.hang(p, g, dt)
   if g.ticks % 15 == 0 and v.hang_log < 8 then
     v.hang_log = v.hang_log + 1
     hod.log("info", string.format("tomba net: copy swing tick %d: %d new positions so far, measured %.0f deg, "
-            .. "shown %.0f deg, speed %.2f rad/s; v48 feet y %.1f, len measured %.1f shown %.1f, state %s, vy %s",
+            .. "shown %.0f deg, speed %.2f rad/s; v48 feet y %.1f, len measured %.1f shown %.1f, state %s, vy %s; "
+            .. "v51 drawn pose changes %d (now %s), body unhides %d, facing %s latched %s, facing flips %d; "
+            .. "v52 pose %s, turns %d, climb hold %d, len rate %.1f",
             g.ticks, v.hang_fresh, math.deg(theta), math.deg(g.theta), g.omega, p.feet_y, len, g.len,
-            tostring(hod.get(p, "state")), tostring(hod.get(p, "velocity.y"))))
+            tostring(hod.get(p, "state")), tostring(hod.get(p, "velocity.y")), v.net_pose_changes or 0,
+            tostring(v.net_drawn_frame), v.net_unhides or 0, tostring(p.facing), tostring(g.copy_facing),
+            v.net_facing_flips or 0, tostring(g.pose_k), g.net_turns or 0, g.net_climb_hold or 0,
+            g.net_len_rate or 0))
   end
   if len > 2 * GRAPPLE_REACH_CHARGED * sy then NET.let_go(p, g) end   -- (out of step: far from the hook)
 end
@@ -2642,10 +2986,11 @@ function NET.grapple(p, g, dt)
       local hx, hy = rope_hand(g)
       local pose = hang_pose(p, g)
       draw_grapple(p, g, hx, hy)
-      g.net_draw = {frame = pose, x = hx, y = hy + HANG_FEET * (p.scale_y or 1)}
+      g.net_draw = {frame = pose, x = hx, y = hy + HANG_FEET * (p.scale_y or 1), facing = g.copy_facing}
       return pose
     end
   end
+  g.copy_facing, g.copy_facing_ticks = nil, nil
   if NET.fly_track(p, g, dt) then g.net_draw = {x = g.net_fly.x, y = g.net_fly.y} end
   if g.phase == "wait" then
     g.t = g.t + dt
@@ -2826,8 +3171,9 @@ function SLIDE.update(p, s, dt)
     end
   end
   if speed ~= 0 then SLIDE.puff(p, s, sl, sl.x, sl.y, dt) end
+  sl.key = sl.key or PIG.next_key()                -- (manifest 44: a key of its own, not 0, as the flail: candles)
   hod.strike{owner = p, x = sl.x + sl.dir * SLIDE.HIT_AHEAD, y = sl.y - SLIDE.HIT_UP, hw = SLIDE.HIT_HW,
-             hh = SLIDE.HIT_HH, power = math.max(1, math.floor(p.atk or 1)), life = 0.05, key = 0,
+             hh = SLIDE.HIT_HH, power = math.max(1, math.floor(p.atk or 1)), life = 0.05, key = sl.key,
              ["repeat"] = SLIDE.HIT_REPEAT}
   return pose
 end
@@ -2890,7 +3236,7 @@ function PIG.boulder_step(p, bag, b, dt, sx)
   end
   local r = b.r
   local front = b.x + b.dir * (PIG.ROLL_SPEED * sx * dt + r)
-  if SLIDE.wall(cell_at(front, b.y)) or SLIDE.wall(cell_at(front, b.y - r / 2)) then
+  if HITFX.blocks_at(front, b.y) or HITFX.blocks_at(front, b.y - r / 2) then   -- (v52: platforms pass)
     b.bounces = b.bounces + 1
     PIG.boulder_bounce(b, sx)
     if b.bounces >= PIG.BOUNCES0 + math.floor(PIG.BOUNCES_MORE * PIG.level(bag) / PIG.LEVEL_MAX) then
@@ -3051,7 +3397,7 @@ end
 function PIG.meteor_meets(m, sx)
   local reach = PIG.METEOR_HALF * sx
   local below = cell_at(m.x, m.y + reach)
-  return solid(below) or SLIDE.is_slope(below) or SLIDE.wall(cell_at(m.x + m.dir * reach, m.y))
+  return HITFX.blocks_at(m.x, m.y + reach) or SLIDE.is_slope(below) or HITFX.blocks_at(m.x + m.dir * reach, m.y)   -- (v52)
 end
 
 function PIG.meteor_blast(p, m, sx, why)
@@ -3210,7 +3556,7 @@ function PIG.shell_step(p, bag, s, dt, sx)
   end
   if s.trail >= PIG.BUBBLE_EVERY * sx then s.trail = 0 end
   local front = s.x + s.dir * PIG.SHELL_HALF_W * sx
-  if solid(cell_at(front, s.y)) or SLIDE.wall(cell_at(front, s.y)) then
+  if HITFX.blocks_at(front, s.y) then                -- (v52: platforms and slopes let the shell through)
     PIG.shell_pop(p, s, "wall")
   elseif s.run >= PIG.SHELL_RUN * sx or s.age >= PIG.SHELL_LIFE then
     PIG.shell_pop(p, s, "timed out")
@@ -3270,7 +3616,11 @@ end
 function PIG.pierce(p, shot, x, y, hw, hh, power, elements)
   shot.seen = shot.seen or {}
   shot.key = shot.key or PIG.next_key()
-  for _, box in ipairs(hod.enemy_boxes{x = x, y = y, hw = hw, hh = hh} or {}) do
+  local boxes = hod.enemy_boxes{x = x, y = y, hw = hw, hh = hh} or {}
+  -- manifest 45 (user test 2026-12-14c: every subweapon breaks candles but the yellow bag): these strikes are all aimed
+  -- (target = e), so a shell never met a candle; where it meets no enemy it also strikes the place
+  if #boxes == 0 then HITFX.candle_strike(p, shot, x, y, hw, hh, power, elements) end
+  for _, box in ipairs(boxes) do
     local e = box.enemy
     if e and not shot.seen[e] then
       shot.seen[e] = true
@@ -3373,7 +3723,8 @@ local function pig_spore_step(p, bag, ball, dt, sx)
   ball.y = ball.y + ball.vy * PIG.SPORE_SPEED * sx * dt
   local half = PIG.SPORE_HALF * sx
   if ball.hit or ball.age >= PIG.SPORE_LIFE
-     or solid(cell_at(ball.x + ball.vx * half, ball.y + ball.vy * half)) then   -- (its leading edge: wall or floor)
+     or (function(x, y) return HITFX.blocks_at(x, y) or SLIDE.is_slope(cell_at(x, y)) end)(ball.x + ball.vx * half, ball.y + ball.vy * half) then
+    -- (its leading edge: a wall or a slope; v52: platforms let it through)
     PIG.burst(ball, sx)
     return true
   end
@@ -3646,14 +3997,20 @@ function NET.tick(p, dt, own)
       if u >= 1 then s.phase, s.ticks = "catch", 0 end
     end
     if s.phase ~= "catch" then
+      -- manifest 44 (user test 2026-12-14: "Tomba's weapons can't break sconces (candles). His subweapons still can"): the
+      -- pig bags' shots, which break them, take a key of their own from PIG.next_key; v15-v43's flail struck with key
+      -- 0 (byte 0xFC, HoD Tools bh_strike.h), the one thing the two untargeted strikes still differed in (the
+      -- candle's own query, 823C5098 mode 1 from 82381638, takes any player-side record with power >= 0:
+      -- NOTES/tomba-mod.md "Candles"). Each throw now has its own key (unverified that the key was the cause)
+      s.flail_key = s.flail_key or PIG.next_key()
       HITFX.strike(p, {owner = p, x = s.bx, y = s.by, hw = HIT_HALF, hh = HIT_HALF,
-                       power = math.max(1, math.floor((p.atk or 1) * HITFX.WEAPON_POWER * (s.full and CHARGED_POWER or 1))), life = 0.05,
-                       key = 0, ["repeat"] = OUT_TIME + YANK_TIME + BACK_TIME + 0.1,
+                       power = math.max(1, math.floor(HITFX.atk(p) * HITFX.WEAPON_POWER * (s.full and CHARGED_POWER or 1))), life = 0.05,
+                       key = s.flail_key, ["repeat"] = OUT_TIME + YANK_TIME + BACK_TIME + 0.1,
                        elements = s.evolved and FLAIL_ELEMENTS.grapplejack or FLAIL_ELEMENTS.blackjack})   -- (one hit per enemy per throw)
     end
     pose = pose_of(s)
   elseif (s.phase == "catch" and s.ticks >= CATCH_TICKS) or (s.phase == "thrown" and s.ticks >= RANG_THROW_TICKS) then
-    s.phase = nil
+    s.phase, s.flail_key = nil, nil               -- (the next throw takes a new key)
     set_body(p, s, nil)
     return
   end

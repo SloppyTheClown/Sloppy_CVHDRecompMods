@@ -10,12 +10,12 @@ their own copies of the games. See [`docs/LEGAL.md`](docs/LEGAL.md).
 
 | Mod | What it adds | Download | Source | State |
 | --- | --- | --- | --- | --- |
-| **Tomba** | Tomba (*Tomba!*, PS1 1997) as a playable character on the Simon host: grapple, boomerangs, blackjack / grapplejack, the Evil Pig Bags as sub-weapons, slide and dive kicks, online play | [Tomba builder v0.1](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.1) | [`TombaMod`](TombaMod) | Playable; in testing |
-| **Tomba! OST** | The 49 tracks of the *Tomba!* soundtrack as a HoD Tools music pack (" [Tomba!]" after each title) | Made by the same [Tomba builder](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.1) (needs *Tomba! Special Edition*) | [`TombaMusic`](TombaMusic) | Built; not yet tested in game |
+| **Tomba** | Tomba (*Tomba!*, PS1 1997) as a playable character on the Simon host: grapple, boomerangs, blackjack / grapplejack, the Evil Pig Bags as sub-weapons, slide and dive kicks, online play | [Tomba builder v0.2](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.2) | [`TombaMod`](TombaMod) | Playable; in testing |
+| **Tomba! OST** | The 49 tracks of the *Tomba!* soundtrack as a HoD Tools music pack (" [Tomba!]" after each title) | Made by the same [Tomba builder](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.2) (needs *Tomba! Special Edition*) | [`TombaMusic`](TombaMusic) | Built; not yet tested in game |
 
 ### How to get the Tomba mod
 
-1. Download `TombaBuilder_v0.1.zip` from the [release](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.1)
+1. Download `TombaBuilder_v0.2.zip` from the [release](https://github.com/SloppyTheClown/Sloppy_CVHDRecompMods/releases/tag/tomba-builder-v0.2)
    and unzip it inside your game folder (the one with `harmonyrecomp.exe`).
 2. Drag your own *Tomba!* (the Special Edition folder or `Tomba.exe`, or a PS1 `.cue` / `.chd` / `.iso` / `.zip`)
    onto `Make_Tomba_Mod.bat`.
