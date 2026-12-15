@@ -1,4 +1,4 @@
-# Tomba! mod builder for Castlevania: Harmony of Despair - v0.21
+# Tomba! mod builder for Castlevania: Harmony of Despair - v0.2.1
 
 Makes the Tomba character mod (and the Tomba! soundtrack pack) **on your PC, from your own copy of Tomba!**.
 This download holds no Tomba! disc files and no Konami game data: only the program that converts your copy, plus

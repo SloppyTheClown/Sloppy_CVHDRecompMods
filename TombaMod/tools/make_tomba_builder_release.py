@@ -24,7 +24,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
-VERSION = "0.21"
+VERSION = "0.2.1"
 RELEASE = os.path.join(ROOT, "_Releases", "TombaBuilder_v%s" % VERSION)
 BUILDER = os.path.join(RELEASE, "builder")
 KIT = os.path.join(HERE, "..", "builder_release")              # the .bat and README sources
