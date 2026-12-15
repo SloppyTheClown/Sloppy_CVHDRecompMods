@@ -18,6 +18,10 @@ Writes:
   audio/seq/*.SEQ                the music sequences, raw (PS1 SEQ, not converted)
   audio/ost/*.wav                the PC release's soundtrack (assets/ost.pak)
   audio/sfx/*.wav                the PC release's menu sounds (assets/sfx)
+  museum/art/<category>/...png   the SE museum gallery (assets/museum/museum.pak, a zip), folders kept
+  museum/videos/<t_df|t_h>/*.ogv the SE museum videos; museum/meta.xml = the gallery index
+
+  Third argument picks one part: all (default), sprites, audio or museum.
 
 Does not: convert the SEQ music to MIDI, dump assets/musicplayer.pak (1 GB of alternate arrangements; open it as a
 zip yourself) or the MOVIE/*.STR video audio, or touch anything outside TombaMod/references/.
@@ -360,6 +364,54 @@ def dump_audio(disc):
     print("audio: %d WVD samples" % wav_count)
 
 
+def copy_if_changed(open_source, size, target):
+    """Copy unless target already has this size: the museum is ~800 MB and Z: is a slow cloud disk."""
+    if os.path.isfile(target) and os.path.getsize(target) == size:
+        return False
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open_source() as src, open(target, "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    return True
+
+
+def dump_museum():
+    """The SE's museum (Extras > Museum): assets/museum/museum.pak is a plain zip of the gallery PNGs (404 files,
+    2026-12-14: OfficialArtwork, DevDocs, KeyArt, BoxArts, Manuals, Adverts), Videos/<t_df|t_h>/*.ogv are the
+    interview/documentary videos (meta.xml names them .mp4; the files are .ogv), meta.xml is the gallery index.
+    The other folders under assets/museum are empty in this release."""
+    museum = os.path.join(TOMBA, "assets", "museum")
+    pak = os.path.join(museum, "museum.pak")
+    if not os.path.isfile(pak):
+        print("museum: %s not found, skipped" % pak)
+        return
+    art_root = os.path.join(OUT, "museum", "art")
+    copied = total = 0
+    with zipfile.ZipFile(pak) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            # zip entries are untrusted paths: keep only plain name parts so nothing lands outside art_root
+            parts = [p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+            if not parts:
+                continue
+            total += 1
+            copied += copy_if_changed(lambda i=info: z.open(i), info.file_size, os.path.join(art_root, *parts))
+    print("  museum art: %d files (%d new)" % (total, copied))
+    videos = os.path.join(museum, "Videos")
+    n = 0
+    for folder, _, files in os.walk(videos):
+        for name in files:
+            source = os.path.join(folder, name)
+            rel = os.path.relpath(source, videos)
+            copy_if_changed(lambda s=source: open(s, "rb"), os.path.getsize(source),
+                            os.path.join(OUT, "museum", "videos", rel))
+            n += 1
+    print("  museum videos: %d files" % n)
+    meta = os.path.join(museum, "meta.xml")
+    if os.path.isfile(meta):
+        shutil.copyfile(meta, os.path.join(OUT, "museum", "meta.xml"))
+
+
 README = """Tomba! reference dump - made by TombaMod/Dump_Tomba_References.bat from your own copy of Tomba!.
 This is the game's own art and sound: for finding frames and sounds for the mod only. Never share, upload or
 commit this folder.
@@ -374,6 +426,9 @@ audio/wvd/<bank>/C_NN.wav   sound-bank samples (chunk C, sample NN). Played at 2
 audio/seq/          music sequences, raw PS1 SEQ files
 audio/ost/          the PC release's soundtrack WAVs
 audio/sfx/          the PC release's menu sounds
+museum/art/         the Special Edition museum gallery PNGs (official art, design docs, box art, manuals, adverts)
+museum/videos/      the Special Edition museum videos (.ogv; plays in VLC, mpv or Firefox)
+museum/meta.xml     the museum's own index of the gallery
 """
 
 
@@ -393,6 +448,8 @@ def main(argv):
         dump_sprites(disc)
     if only in ("all", "audio"):
         dump_audio(disc)
+    if only in ("all", "museum"):
+        dump_museum()
     print("done -> %s" % OUT)
     return 0
 

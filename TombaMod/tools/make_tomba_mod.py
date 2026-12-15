@@ -53,7 +53,7 @@ DEFAULT_CONTENT = os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "
 # The release version others see (the folder name _Releases\Tomba_v<it>). Raise it only when the user asks for a
 # new release; the manifest's integer "version" below is the Mod Loader's update counter, a separate number.
 RELEASE_VERSION = "0.1"
-MANIFEST_VERSION = 46            # the Mod Loader's update counter: raise it with every build the user installs
+MANIFEST_VERSION = 57            # the Mod Loader's update counter: raise it with every build the user installs
 DEFAULT_OUT = os.path.join(ROOT, "_Releases", "Tomba_v" + RELEASE_VERSION, "tomba.hodmod")
 PREVIEW_DIR = os.path.join(PROJECT, "work")                 # tomba_frames.png: working material, not released
 
@@ -61,7 +61,9 @@ PREVIEW_DIR = os.path.join(PROJECT, "work")                 # tomba_frames.png: 
 # The def file name must be player_test<seat>.def (hodlib/modpackage.py SEAT_DEF_RE).
 SEAT = 12
 DEF = "data/player/player_test12.def"
-BUILT = 17                       # built_package: the number our numbered files carry; the loader renumbers them
+# (manifest 52: 17 -> 50; 17 is Odyssey's Library chapter in the modding server's "Mod Package numbers" thread, and 1-31 are
+# the numbers chapters need)
+BUILT = 50                       # built_package: the number our numbered files carry; the loader renumbers them
 # Weapon row index (the package table-row's `first`): no official (0-144) or pinned (145, 146, 160) index, below the
 # weapon kind's count 500 (hodlib/itemslots.py KINDS weapon; recipes.py checks `first` in that range), and clear of
 # every other host character's: two mods that are on may not make the same weapon index (the lower one in the
@@ -167,6 +169,14 @@ DIVE_STEPS = [((71, -10), DIVE_TICKS), (71, DIVE_TICKS), ((71, 10), DIVE_TICKS),
 # than the rest (eye bottom row -25..-30 against -32: work/probe_walk_bob.py). Each walk frame is raised so the eyes
 # stay within WALK_HEAD_SLACK px of WALK_EYE_BOTTOM; the stride's feet then leave the floor by up to 6 px (look
 # unverified).
+MIRROR_KEY_BASE = 3000                      # a TOMBA_ANIMS frame key past HUD_KEY: bank frame (key - this), mirrored
+
+
+def mirror_key(k):
+    """A TOMBA_ANIMS frame key for bank frame k mirrored (tomba_bank.mirrored: facing the other way)."""
+    return MIRROR_KEY_BASE + k
+
+
 WALK_EYE_BOTTOM = -32                       # the eye's bottom row in most walk frames (10, 15, 16, 18, 24)
 WALK_HEAD_SLACK = 1                         # px the head may still dip (v13; 2 left a 3 px bob)
 TOMBA_ANIMS = {
@@ -190,8 +200,14 @@ TOMBA_ANIMS = {
     # 69 (v7: 69 and 70 held 4 ticks each before the turn began). User video (v9): the tip-over belongs in the rise
     # (anim 4); from the peak he stays in the dive (a short hop that peaks earlier snaps to it).
     5: DIVE_STEPS,
-    6: [(IDLE_FRAME, 58)],                              # tyakuti (landing): straight into his stance (user video, v9;
-    23: [(IDLE_FRAME, 34)],                             # tyakuti kaiten      v4-v8 crouched on 50 for 5 ticks first)
+    # tyakuti (landing). v9 (user video): a landing goes straight into his stance (v4-v8 crouched on 50 for 5 ticks
+    # first). Manifest 48 put the heavy landing 134/135 on this anim's long step; user test 48: "The heavy landing
+    # doesn't play when he lands" (its log never saw these records). Manifest 49: the behaviour draws it (HEAVY_FRAMES).
+    6: [(IDLE_FRAME, 58)],
+    23: [(IDLE_FRAME, 34)],                             # tyakuti kaiten: straight into his stance (v9)
+    # back dash (Simon: one step, frame 30, 21 ticks). Manifest 48 (user test 47: "use frame 41 but reversed (it faces
+    # left in the reference but everything else generally faces right)")
+    24: [(mirror_key(41), 21)],
     # hits, Simon's step count and timing kept where one step (Simon: damege 44, down 31, futtobi 31, die 160)
     10: [(283, 44)],                                    # damege: recoils, mouth open
     11: [(294, 31)],                                    # damage down (crouching): squats, yelling
@@ -222,7 +238,11 @@ SLIDE_FRAMES = (65, 66, 67)                 # (dropped onto the floor row as FLO
 # stand-up, attacks, slide and the charge/throw poses already touch it; these floated and are dropped onto it as
 # FLOOR_POSES are: 0 idle/landing 1 px, 43 dive landing 4, 283 hurt 4, 294 crouched hurt 7, 289 die (lying) 6.
 # (The walk keeps its stride hop: only its lowest frames sit on the floor, as the user asked.)
-GROUND_FRAMES = (IDLE_FRAME, DIVE_LAND_FRAME, 283, 294, 289)
+# Manifest 49 (user test 48: the heavy landing "Should play immediate 134 and then 135 just before returning to
+# idle"): the behaviour draws them as pose records (ART.heavy) after a long fall. Their pants split green as the rest
+# (work/m48/preview_new.py; the reference sheet's pink pants were its palette).
+HEAVY_FRAMES = (134, 135)                   # squat, rising
+GROUND_FRAMES = (IDLE_FRAME, DIVE_LAND_FRAME, 283, 294, 289) + HEAVY_FRAMES
 # The blackjack (stage 4; user spec 2026-12-07/08, .LLM_workspace/NOTES/tomba-moveset.md "Blackjack look").
 # His poses, A007 bank, facing right: charge loops (three frames), throw, catch, per stance and aim. The air uses the
 # standing poses. A crouched catch has no frames of its own: it holds the crouched throw (unconfirmed).
@@ -251,6 +271,10 @@ HAND = {139: (-13, -22), 140: (-13, -20), 141: (-14, -17), 142: (-11, -20), 143:
         176: (4, -29), 184: (5, -57), 185: (4, -49), 186: (6, -57),
         177: (4, -41),      # (the swing's turn at a peak: the fist's top)
         178: (2, -47)}      # (facing out at a slower swing's peak: the fist on top of his hair; work/hand_grid.png)
+# Manifest 53 (user test 52: "the crouch animations move tomba downwards way too much, try to match with where his head is
+# rather than his feet"): on the rope the crouched weapon poses have records of their own ("rope" in ART.charge / throw /
+# catch), each raised so its eyes sit where ROPE_HEAD_FRAME's do (rope_lift). The floor's crouch is unchanged.
+ROPE_HEAD_FRAME = 184                       # the resting hang pose, the one he leaves and goes back to
 # Poses whose lowest row is above their entry's bottom row (the floor of every other frame): dropped onto it. v6
 # dropped only the crouched ones; the diagonal and up poses floated a few px too (user test v6).
 FLOOR_POSES = range(139, 166)
@@ -536,18 +560,34 @@ HEAD_SHARE = 0.4                            # the head is the top 40% of the fra
 HEAD_IN_FACE_CROP = 0.2
 
 # Menu art from the Tomba! Special Edition's museum (user v54: the select screen should show real artwork, not the
-# idle sprite). museum.pak is a plain zip of the SE's gallery PNGs; Tomba_002-color is the official full-figure art
-# (shrug, 996x1626 on white). A disc-only player has no museum: the sprite portrait above is used then.
+# idle sprite). museum.pak is a plain zip of the SE's gallery PNGs; Tomba_008-color is Tomba swinging his
+# blackjack at the viewer (1832x1147 on white; manifest 55, user; Tomba_002-color, the shrug, until then). A disc-only player has no museum: the sprite portrait above is used then.
 MUSEUM_PAK = os.path.join("assets", "museum", "museum.pak")       # (relative to the SE's game folder)
-MENU_ART_ENTRY = "OfficialArtwork/Tomba/Tomba_002-color.png"
-MENU_ART_HEIGHT = 1000              # downscaled from 1611 (trimmed): the menus' largest use is ~512 px tall
-# The art is narrow, so it is padded with transparency, MENU_ART_PAD of its width on each side: the panel and face
-# crops can then be wider than the figure. Crops are fractions of the padded image, tuned by eye against Simon's
-# four textures (`work\menu_art_preview.py out.png "art.png@face@panel"`, 2026-12-13; `work\run_menu_recipe.py` runs the real recipe): select = the figure, panel = head and shoulders inside the
-# equipment frame, face = the head centred in the round HUD face.
+MENU_ART_ENTRY = "OfficialArtwork/Tomba/Tomba_008-color.png"
+MENU_ART_HEIGHT = 800               # downscaled from 1130 (trimmed): the menus' largest use is 704 px wide, this is 1291
+# The art is padded with transparency, MENU_ART_PAD of its width on each side: the panel and face crops can then reach
+# past the picture (Tomba stands at its right edge). Crops are fractions of the padded image, tuned by eye against Simon's
+# four textures (`work\menu_art_preview.py out.png "art.png@face@panel"`, 2026-12-13; `work\run_menu_recipe.py` runs the real recipe): select = the whole picture, ball
+# and all; panel = Tomba alone from his forearm to his back fist, hair to belt, inside the equipment frame (the recipe
+# shows x 32-297 of its 320 px); face = the head centred in the round HUD face.
 MENU_ART_PAD = 0.5
-MENU_ART_CROPS = {"select": [0.25, 0.0, 0.75, 1.0], "panel": [0.195, 0.0, 0.855, 0.62],
-                  "face": [0.36, 0.14, 0.64, 0.485]}
+# Transparent rows above the picture, so that the select screen shows it at the bottom of the figure box (manifest 56, user:
+# it sat too high). The recipe fits the select crop into Simon's 520x503 box at its TOP, and this wide picture is only 322
+# rows there: (503 - 322) rows at 1291 / 520 picture px each = 449. (225 would centre it.) The status art is fitted by its
+# width and sits at the bottom already: not changed by this. `work\select_art_height.py` prints both boxes.
+MENU_ART_HEADROOM = 449
+
+
+def menu_art_crop(left, top, right, bottom):
+    """A crop given as fractions of the picture without its headroom, as fractions of the canvas with it."""
+    rows = MENU_ART_HEADROOM + MENU_ART_HEIGHT
+    down = lambda y: round((MENU_ART_HEADROOM + y * MENU_ART_HEIGHT) / rows, 6)
+    return [left, down(top), right, down(bottom)]
+
+
+MENU_ART_CROPS = {"select": [0.25, 0.0, 0.75, 1.0],                   # (headroom and all: that is what lowers it)
+                  "panel": menu_art_crop(0.5328, 0.1142, 0.7668, 0.6805),
+                  "face": menu_art_crop(0.5794, 0.2336, 0.7029, 0.6319)}
 
 
 def parts_with_tail(rec):
@@ -572,8 +612,13 @@ def tomba_frames(tomba):
     bank, _colours = tomba_bank.load(tomba)
     used = sorted({frame_id(DEFAULT_FRAME), frame_id(PORTRAIT_FRAME)} |
                   {frame_id(f) for steps in TOMBA_ANIMS.values() for f, _d in steps} |
-                  {frame_id(k) for k in pose_frames()} | {frame_id(SLIDE_DOWNHILL_FRAME), frame_id(DIVE_LAND_FRAME)})
-    frames = {(k, deg): tomba_bank.rotated(tomba_bank.frame(bank, k), deg) for k, deg in used}
+                  {frame_id(k) for k in pose_frames()} | {frame_id(SLIDE_DOWNHILL_FRAME), frame_id(DIVE_LAND_FRAME)} |
+                  {frame_id(k) for k in HEAVY_FRAMES})
+    def bank_frame(k):                     # (a mirror_key: the bank frame mirrored)
+        if k >= MIRROR_KEY_BASE:
+            return tomba_bank.mirrored(tomba_bank.frame(bank, k - MIRROR_KEY_BASE))
+        return tomba_bank.frame(bank, k)
+    frames = {(k, deg): tomba_bank.rotated(bank_frame(k), deg) for k, deg in used}
     for k, mirror in HANG_POSES:
         fr = tomba_bank.frame(bank, k)
         if mirror:
@@ -674,6 +719,30 @@ def pose_frames():
             for v in aims.values():
                 out |= set(v) if isinstance(v, list) else {v}
     return sorted(out)
+
+
+def rope_pose_frames():
+    """Every bank frame of POSES' crouched poses (the ones shown on the rope)."""
+    out = set()
+    for stances in POSES.values():
+        for v in stances["crouch"].values():
+            out |= set(v) if isinstance(v, list) else {v}
+    return sorted(out)
+
+
+def eye_row(fr):
+    """The mean row of a frame's eye-white pixels, px from its origin (y down)."""
+    import tomba_bank
+    tw, _th, px, _x, y = fr
+    rows = [i // tw + y for i, v in enumerate(px) if v == tomba_bank.EYE[0]]
+    if not rows:
+        raise SystemExit("a rope pose shows no eye white: its head height cannot be matched")
+    return sum(rows) / len(rows)
+
+
+def rope_lift(frames, k):
+    """px to raise crouched pose k on the rope so its eyes are level with the resting hang pose's."""
+    return round(eye_row(frames[(k, 0)]) - eye_row(frames[(hang_key(ROPE_HEAD_FRAME, False), 0)]))
 
 
 floor_drop_of = {}      # bank frame -> px dropped (tomba_frames fills it; lua_art moves the hand points with it)
@@ -1027,7 +1096,8 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
     # the extra records (no animation plays them: the behaviour draws them): poses with Simon's idle hitboxes, the
     # blackjack's parts with none
     idle_rec = doc.frames[ss.anim_steps(doc.anims[0])[0][0]]
-    records = {"pose": {}, "part": {}, "anim": anim_records, "hang": {}, "hud": hud_record}
+    records = {"pose": {}, "part": {}, "anim": anim_records, "hang": {}, "hud": hud_record,
+               "rope": {}, "rope_lift": {}}
     for k in pose_frames():
         boxes, parts, _ = body_swapped(idle_rec, part[frame_id(k)])
         frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
@@ -1039,6 +1109,11 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
     boxes, parts, _ = body_swapped(idle_rec, part[frame_id(DIVE_LAND_FRAME)])
     frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
     records["dive_land"] = len(frames_out) - 1
+    records["heavy"] = []
+    for k in HEAVY_FRAMES:                 # (manifest 49: the heavy landing, drawn by the behaviour)
+        boxes, parts, _ = body_swapped(idle_rec, part[frame_id(k)])
+        frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
+        records["heavy"].append(len(frames_out) - 1)
     for k, mirror in HANG_POSES:
         for deg in hang_angles():
             boxes, parts, _ = body_swapped(idle_rec, part[(hang_key(k, mirror), deg)])
@@ -1047,6 +1122,12 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
     for name in sorted(bj_parts):
         frames_out.append(ss.frame_record(idle_rec[:45], [], part[("part", name)]))
         records["part"][name] = len(frames_out) - 1
+    for k in rope_pose_frames():           # (manifest 53: the same pictures, raised; last, so the other numbers stay)
+        lift = rope_lift(frames, k)
+        raised = [(p[0], p[1] - lift) + tuple(p[2:]) for p in part[frame_id(k)]]
+        boxes, parts, _ = body_swapped(idle_rec, raised)
+        frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
+        records["rope"][k], records["rope_lift"][k] = len(frames_out) - 1, lift
     doc.frames, doc.anims = frames_out, anims
     files = {"p_body.opd": doc.to_bytes(), TOMBA_COL: ss.col_bytes(col_header, entries)}
     for i, px in enumerate(pages):
@@ -1063,19 +1144,24 @@ def lua_art(records, magnes=None):
     magnes_points.points) above tools/tomba_behaviour.lua."""
     pose = records["pose"]
 
-    def by_aim(aims):
-        return "{%s}" % ", ".join("%s = %s" % (aim, "{%s}" % ", ".join(str(pose[k]) for k in v)
-                                               if isinstance(v, list) else pose[v]) for aim, v in sorted(aims.items()))
+    def by_aim(aims, numbers=pose):
+        return "{%s}" % ", ".join("%s = %s" % (aim, "{%s}" % ", ".join(str(numbers[k]) for k in v)
+                                               if isinstance(v, list) else numbers[v])
+                                  for aim, v in sorted(aims.items()))
     out = ["local ART = {   -- (written by make_tomba_mod.py: p_body.opd frame records; hands in frame px, y down)",
            "  blackjack_item = %d,   -- (the package's weapon row: weapon item base 0x33 + WEAPON_INDEX %d)"
            % (0x33 + WEAPON_INDEX, WEAPON_INDEX)]
     for kind in ("charge", "throw", "catch"):
-        out.append("  %s = {%s}," % (kind, ", ".join("%s = %s" % (st, by_aim(aims))
-                                                     for st, aims in sorted(POSES[kind].items()))))
+        stances = ["%s = %s" % (st, by_aim(aims)) for st, aims in sorted(POSES[kind].items())]
+        stances.append("rope = %s" % by_aim(POSES[kind]["crouch"], records["rope"]))     # (raised: rope_lift)
+        out.append("  %s = {%s}," % (kind, ", ".join(stances)))
     hands = []
     for k in pose_frames():
         hx, hy = HAND[k]
         hands.append("[%d] = {%d, %d}" % (pose[k], hx, hy + floor_drop_of.get(k, 0)))
+    for k, rec in sorted(records["rope"].items()):
+        hx, hy = HAND[k]
+        hands.append("[%d] = {%d, %d}" % (rec, hx, hy + floor_drop_of.get(k, 0) - records["rope_lift"][k]))
     hang = records["hang"]
     for (k, mirror, deg), rec in sorted(hang.items()):  # (re-origined on the hand: tomba_frames)
         hands.append("[%d] = {0, %d}" % (rec, HANG_HAND_Y))
@@ -1163,6 +1249,8 @@ def lua_art(records, magnes=None):
             seen += [r for r in anim[a] if r not in seen]
         return "{%s}" % ", ".join(str(r) for r in seen)
     out.append("  ground_frames = %s," % frames_of(CHARGE_GROUND_ANIMS))
+    out.append("  heavy = {squat = %d, rise = %d},   -- (manifest 49: the heavy landing, frames %d / %d)"
+               % (records["heavy"][0], records["heavy"][1], HEAVY_FRAMES[0], HEAVY_FRAMES[1]))
     out.append("  air_frames = %s," % frames_of(CHARGE_AIR_ANIMS))
     out.append(magnes_points.lua(magnes or {}))
     out.append("}")
@@ -1446,8 +1534,10 @@ def museum_art(tomba):
     im = im.crop(im.getbbox())
     im = im.resize((round(im.width * MENU_ART_HEIGHT / im.height), MENU_ART_HEIGHT), Image.LANCZOS)
     pad = round(im.width * MENU_ART_PAD)
-    canvas = Image.new("RGBA", (im.width + 2 * pad, im.height), (0, 0, 0, 0))
-    canvas.alpha_composite(im, (pad, 0))
+    canvas = Image.new("RGBA", (im.width + 2 * pad, MENU_ART_HEADROOM + im.height), (0, 0, 0, 0))
+    canvas.alpha_composite(im, (pad, MENU_ART_HEADROOM))
+    # The recipe trims fully transparent edges off: one pixel of alpha 1 of 255 (not visible) keeps the headroom.
+    canvas.putpixel((canvas.width // 2, 0), (0, 0, 0, 1))
     out = io.BytesIO()
     canvas.save(out, "PNG", optimize=True)
     return out.getvalue()

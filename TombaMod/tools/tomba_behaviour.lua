@@ -36,7 +36,7 @@ local FEET_TO_POSITION = 1
 
 -- timing and sizes (px are the body's own art pixels, times by the scale the body is drawn at)
 local CHARGE_FULL = 0.75       -- s held before the swing widens (user test v6: 2 s was long; v35 1 s; v36, user: 0.75 s)
-local CHARGED_POWER = 1.5      -- a fully charged blackjack / boomerang hits this many times harder (v36, user)
+local CHARGED_POWER = 2        -- a fully charged blackjack / boomerang hits this many times harder (user, manifest 55; 1.5 since v36)
 -- v48 (user test v47: "I want blackjack to do strike damage. I want grapplejack to do strike+holy"; the stone
 -- boomerang strike+ice, the iron strike+fire, RANG below). hod.strike elements: weaknesses and resistances apply.
 local FLAIL_ELEMENTS = {blackjack = hod.elements.strike, grapplejack = hod.elements.strike | hod.elements.holy}
@@ -169,12 +169,21 @@ local function bit(v, b) return v & b ~= 0 end
 
 local function stance_of(p, held)
   -- (v6 used the game's crouching flag: it dropped after one tick, so the crouch showed for one frame only)
+  -- on the rope (whatever the grounded flag says near the floor: v14) the crouched poses, second value true. Manifest
+  -- 51, user test 50: "try using the crouch charge/attack animation frames and see if that looks better" (m50 stood;
+  -- return "stand" here to go back). They sit with the legs out: the rope runs down behind him (LAND.STRING_IN).
+  -- Manifest 53 (user test 52: "try to match with where his head is rather than his feet"): "rope" is the crouched
+  -- poses raised to the hang pose's eye height (make_tomba_mod.py rope_lift); NET.rope_stance turns it on and off
+  local bj = hod.vars(p).blackjack
+  local rope = bj and bj.grapple and bj.grapple.phase
+  if rope == "hang" or rope == "land" then return "rope", true end
   if hod.get(p, "grounded") and bit(held, DOWN) then return "crouch" end
   return "stand"   -- (in the air too: the standing poses, spec)
 end
 
-local function aim_of(held, stance)
-  if stance == "crouch" then return "forward" end   -- (the crouched angled poses are for hanging swings: user v6)
+local function aim_of(held, stance, on_rope)
+  -- (on the floor a crouched throw goes forward only: the crouched angled poses are for hanging swings, user v6)
+  if stance == "crouch" and not on_rope then return "forward" end
   if bit(held, UP) then return bit(held, SIDEWAYS) and "diagonal" or "up" end
   return "forward"
 end
@@ -211,7 +220,7 @@ end
 -- never opened (v16/v17 log: NtCreateFile FAILED on D:\data\sound\SE_TOMBA.xsb; hod.sound_bank only reads
 -- D:\data\sound). The game's own jump and landing sounds still play beside these: the HoD Tools API mutes a
 -- character's voice only (hod.mute_native_voice), not his sound effects.
-local SOUND_LOG_LINES = 6      -- capped log per stage of cues played and not played
+local SOUND_LOG_LINES = 60      -- capped log per stage of cues played and not played
 
 local function play(p, cue)
   local played = hod.sound(cue, p.feet_x or 0, p.feet_y or 0)
@@ -333,8 +342,8 @@ end
 -- spore, blue or lilac, flying straight ahead (v28; v27's see-through bubbles were wrong: "It's a spore launcher").
 -- Draw order (v30, user test v28: still z-fighting): "before_body" only queues a draw before his body; the game then
 -- sorts by depth, and a mod draw takes the body sprite's own depth (HoD Tools bh_art.h: the draw's depth is the larger
--- of `depth` and the body's), so the tie flickered. A depth can only be raised, never put behind him, so the bag and
--- its spores draw at a fixed depth in front of him (PIG.DEPTH), one step apart so they never tie with each other.
+-- of `depth` and the body's), so the tie flickered. `depth` alone can only be raised, never put behind him (with `layer`
+-- it can: draw_stretched, manifest 53), so the bag and its spores draw at a fixed depth in front of him (PIG.DEPTH), one step apart so they never tie with each other.
 local PIG = {
   SUB_ITEM_BASE = 0x60F,  -- (sub-weapon item ids start at 0x60F: HoD Tools ITEM_SLOTS_SPEC section 3)
   SUB_ITEM_COUNT = 100,   -- (sub-weapon indexes 0-99: the same table)
@@ -404,7 +413,7 @@ local PIG = {
   KEY_FIRST = 8,
   KEY_LAST = 127,         -- (hod.strike's top key)
   REPEAT = 0.1,           -- a spore's repeat window (it bursts on its first hit anyway)
-  LOG_LINES = 6,          -- capped log per stage
+  LOG_LINES = 60,          -- capped log per stage
   -- the Orange Evil Pig Bag (v31, user 2026-12-09: "it should spawn a boulder that rolls forward until it hits a
   -- wall"): the same bag in orange (ART.pigbag_orange: Tomba!'s AREA14 boss page, CLUT row 55); once open it lets out
   -- one boulder that rolls along the floor, down slopes and off ledges, hits every enemy it passes, turns back off
@@ -621,7 +630,7 @@ local SLIDE = {
   DUST_UP = 4,
   STATE_STAND = 1,        -- the game's stand and crouch states (charhost simon.json "native": 1 stand, 7 crouch)
   STATE_CROUCH = 7,
-  LOG_LINES = 8,          -- capped log per stage
+  LOG_LINES = 80,          -- capped log per stage
   -- v33 (user test v32: "the slide is cancellable even when not going downhill. It should have a minimum time (same as
   -- default sliding on flat ground) before it becomes cancellable and it shouldn't be cancellable while stopping"):
   -- no cancel before this many ticks (the game's flat slide, anim 7 = 4/23/4 ticks) nor in the "end" phase
@@ -748,23 +757,30 @@ hod.on("input", function(p, held, pressed, released)
     g.phase, g.t, g.ticks, g.angle, g.full, g.full_t, g.whooshes = "charge", 0, 0, ABOVE, false, nil, nil
     g.button = grapple_button                     -- (its charge and its let-go follow the button it was thrown on)
     g.evolved = EVOLVE.has(p)                     -- (v39: the GrappleJack from RB too)
-    g.stance = stance_of(p, held)
-    g.aim = aim_of(held, g.stance)
+    local stance, on_rope = stance_of(p, held)
+    g.stance, g.aim = stance, aim_of(held, stance, on_rope)
     g.dropped = false
   end
-  if not g.phase and alive then                   -- X or Y holding the blackjack or a boomerang: that weapon's charge
+  -- X or Y holding the blackjack or a boomerang: that weapon's charge. Manifest 50 (user: "I'd also like to be able to
+  -- attack while hanging ... any other weapon except for another weapon that can hook the ceiling like the grapple"):
+  -- on the rope too; the grapple (its own button lets go) never. The GrappleJack is a flail from X/Y: it does not hook.
+  if (not g.phase or g.phase == "hang") and alive then
     for slot = 0, 1 do
       local weapon, button = slot == 0 and in_x or in_y, EQUIP.BUTTONS[slot]
       if weapon ~= "grapple" and bit(pressed, button) and can_charge(s, weapon, button) then
         s.phase, s.t, s.ticks, s.angle, s.full, s.full_t, s.whooshes = "charge", 0, 0, ABOVE, false, nil, nil
         s.weapon, s.button = weapon, button
         s.evolved = weapon == "blackjack" and EVOLVE.has(p)   -- (v38: the GrappleJack)
-        s.stance = stance_of(p, held)
-        s.aim = aim_of(held, s.stance)
+        local stance, on_rope = stance_of(p, held)
+        s.stance, s.aim = stance, aim_of(held, stance, on_rope)
         break
       end
     end
   end
+  -- manifest 50 (user: "You shouldn't affect swing speed or climb up or down while charging or throwing the weapon, it
+  -- should still be aim-able"): while a weapon is out on the rope the stick aims it (s.held) and the rope gets no
+  -- way (g.rope_held: no pump, brake or climb; the swing runs free). g.held keeps the stick for a jump let-go's way.
+  g.rope_held = (g.phase == "hang" and s.phase) and (held & ~DIRS) or held
   -- a slide ends when down is let go or any other button is pressed (after_update ends it: SLIDE.stop)
   local sl = s.slide
   if sl and not sl.cancel and sl.age >= SLIDE.MIN_CANCEL_TICKS and sl.phase ~= "end"
@@ -778,6 +794,15 @@ hod.on("input", function(p, held, pressed, released)
   local let_through = 0
   if g.phase == "hang" then
     strip = strip | DIRS | JUMP                   -- (the rope has them: swing, climb, let go)
+    -- manifest 54 (user test 53: "we can't attack behind us from the direction we were facing when we started the
+    -- hang. And if we start charging we can't turn around"): with a weapon out, the way behind him turns him as on the
+    -- ground. The press goes to the game for its own turn (the anchor holds his place); NET.rope_turn finishes it.
+    g.turn_to = nil
+    local way = held & SIDEWAYS
+    if s.phase and (way == LEFT or way == RIGHT) then
+      local to = way == RIGHT and 1 or -1
+      if to ~= (s.facing or p.facing or 1) then g.turn_to, let_through = to, way end
+    end
   elseif g.flight then
     -- v35: in the script's flight after letting go, jump is the flight's own double jump (flight_step); the game's
     -- would only change his frames, the anchor holds his position
@@ -870,6 +895,11 @@ end
 
 -- a string part stretched from (x0, y0) to (x1, y1); length: the part's art length (ART.string_out_length for the
 -- straight one, ART.string_length for the wavy one)
+-- manifest 53 (user test 52: "the string is constantly flickering in front of him when it should be behind him entirely"):
+-- `relative` only orders equal depths, and the first mod draw ties with the game's own body, whose sort is not stable.
+-- `layer` (HoD Tools v0.47) takes the list and `depth` exactly as given: "characters" is the players' and enemies' own
+-- list (3, in front of the background tiles), where higher is nearer (HoD Tools GIMMICK_PARAMS.md "Draw layers").
+-- 900: a depth HoD Tools saw drawn on that list in game (DRAW_TIEBREAK_RE.md); that his body is above it is unverified.
 local function draw_stretched(p, frame, x0, y0, x1, y1, length)
   -- v21 (user test v20: the string still flickers and jitters, while the hand log matched the drawn hand within
   -- 1.5 px): both ends on whole pixels, so a thin rotated part does not shimmer as its ends move by sub-pixels each
@@ -879,11 +909,10 @@ local function draw_stretched(p, frame, x0, y0, x1, y1, length)
   local dx, dy = x1 - x0, y1 - y0
   local d = math.sqrt(dx * dx + dy * dy)
   if d < 2 then return end
-  -- before_body: the string is queued before the game draws his body, so it sits behind him and behind the ball or
-  -- gem (drawn after_body). User test v19: the string jittered where it crossed his hand and the ball, which read as
-  -- z-fighting at the same depth.
+  -- behind him and behind the ball or gem, which draw at his own depth (user test v19: it read as z-fighting where it
+  -- crossed his hand and the ball; before_body alone, v19-52, did not stop it)
   draw_part(p, frame, x0, y0, {angle = draw_angle(dx, dy), scale_x = d / length, scale_y = p.scale_y or 1,
-                               relative = "before_body"})
+                               relative = "before_body", layer = "characters", depth = 900})
 end
 
 -- the slash arcs of a weapon (the blackjack's s, head at bx/by, or the grapple's g, head at gx/gy): w.slash_ticks counts
@@ -973,8 +1002,8 @@ local function charge_step(p, w, button, dt)
     -- (the aim follows the stick while held; the release tick keeps it, so up and the button let go together still
     -- throw up: offline mock v11. Another machine's copy of him has no stick: the messages set stance and aim, NET)
     if bit(held, button) and p.is_local == true then
-      w.stance = stance_of(p, held)
-      w.aim = aim_of(held, w.stance)
+      local stance, on_rope = stance_of(p, held)
+      w.stance, w.aim = stance, aim_of(held, stance, on_rope)
     end
     w.full = w.t >= CHARGE_FULL
     if w.full then w.full_t = (w.full_t or 0) + dt end
@@ -1061,7 +1090,7 @@ local GEM_LENGTH = 14          -- art px from the gem's tip (its origin, make_to
                                -- the string meets it (art x 1 of 15): the string ends there, not under the gem (user
                                -- test v10: drawn to the gem's centre it z-fought with it)
 local RAY_STEP = 4             -- px between terrain samples along the gem's path (cells are 16 px)
-local HOOK_ABOVE = 8           -- art px the hook must be above his hand: a wall hit level with him does not hold him
+local HOOK_ABOVE = 0           -- (manifest 49: was 8) art px the hook must be above his hand: a wall hit level with him does not hold him
 local SWING_GRAVITY = 1050     -- px/s^2 of the pendulum: Tomba!'s swing in the user's video (2026-12-08) takes about
                                -- 1.35 s a full swing on a rope of about 42 px at about 60 deg (NOTES tomba-grapple.md
                                -- "Swing video"; an estimate, unverified). v10-v11 used 1600 (a swing 1.23x as fast).
@@ -1117,20 +1146,42 @@ local AIR_STEER_ACCEL = 1400   -- px/s^2: holding a direction in the flight pull
 local AIR_JUMP_SPEED = 420     -- px/s up: the flight's double jump (as JUMP_SPEED), once per flight, a jump or a drop
 local FLIGHT_MAX_TIME = 5      -- s: a flight that has not landed by then goes back to the game (a pit, a stuck box)
 local FLIGHT_FEET = {0, -5, 5} -- px across from his position where his feet look for a floor to land on (box 12 wide)
-local STATE_LOG_LINES = 30     -- capped log per stage while he hangs: his state, grounded flag, speed and frame
-local FLIGHT_LOG_LINES = 40    -- ... and its own cap for the flights after letting go (v15: the hang used them all)
+local STATE_LOG_LINES = 300     -- capped log per stage while he hangs: his state, grounded flag, speed and frame
+local FLIGHT_LOG_LINES = 40     -- (manifest 51: was 400, which filled HoD Tools' log within a minute)
+                               -- ... and its own cap for the flights after letting go (v15: the hang used them all)
 -- manifest 44 (user test 2026-12-14: "if Tomba jumps or falls out of a hang or swing, he floats above the ground instead of
 -- landing. Jumping again fixes it. Happens in chapter 14, not chapter 1"; the per-tick flight log above was used up
 -- before the floating flights): each flight's start and end get their own cap, and the ticks after a landing are
 -- watched and logged (state, grounded, his y, the cell code and shape kind under his feet)
 -- (one table: the script is at Lua's 200 locals in its main chunk)
 local LAND = {
-  END_LOG_LINES = 24,   -- capped per stage: a line when a flight starts and one when it ends
+  END_LOG_LINES = 240,   -- capped per stage: a line when a flight starts and one when it ends
   WATCH_TICKS = 20,     -- ticks after a landing the game is watched
-  LOG_LINES = 60,       -- capped per stage: a line per watched tick whose state/grounded/y changed
+  LOG_LINES = 600,       -- capped per stage: a line per watched tick whose state/grounded/y changed
   STUCK_TICKS = 4,      -- watched ticks with no grounding and no fall before he counts as floating
+  STRING_IN = 28,       -- art px above his feet place the rope ends at while a weapon is out on it: his seat in the
+                        -- crouched poses, 12 px over their feet (m51), plus the ~16 px those are raised (m53)
+  HEAD_TOP = 38,        -- art px from his feet to his head's top (the highest of BOX_PROBES)
+  HEAD_IN = 8,          -- art px his head's top may be inside a ceiling and the throw still hooks it (manifest 55)
+  ROOM_STEP = math.rad(10),   -- hook_room's steps when it looks for an angle with room for his box
   NUDGE_VY = 60,        -- px/s down given to a floating body, with the fall state (unverified in game)
 }
+
+-- the gem met a block at height ly: high enough to hold him? It must be HOOK_ABOVE over the hand the throw left
+-- from (g.from_y, fixed in the world as the gem's path is) and not under his hand now. v10-v56 measured from his hand
+-- now only, so a throw up while he still rose (after an air jump) bounced off the ceiling once his hand came within
+-- HOOK_ABOVE of it (manifest 47, user test of 46 case B). Used by fly() and NET.fly() alike.
+-- Manifest 49 (user test 48: "I don't like how he doesn't hook if he's too close to the ceiling. It should just hook
+-- and move him the minimum distance away so long as there's room"): HOOK_ABOVE is 0, any block above both hands holds;
+-- LAND.hook_room then puts him ROPE_MIN under it, or refuses the hook when his body has no room there.
+function LAND.hook_high_enough(p, g, ly)
+  local _, hy = hand(p, ART.throw[g.stance][g.aim])
+  local from_y = g.from_y or hy
+  -- manifest 51: a hand that has risen past the block's face while the gem flew still hooks it, down to his head's top
+  -- (manifest 55: and HEAD_IN past it, the same as throw_start allows)
+  if p.feet_y then hy = math.max(hy, p.feet_y - (LAND.HEAD_TOP - LAND.HEAD_IN) * (p.scale_y or 1)) end
+  return ly <= from_y - HOOK_ABOVE * (p.scale_y or 1) and ly <= hy   -- (from_below() keeps out a wall level with him)
+end
 -- While he hangs his speed up is written as HANG_VY, not 0: falling at 0 on a floor, the game grounded him and went
 -- fall -> landing -> fall each tick (user test v15 log: states 15 <-> 17, grounded; his landing sound repeating as a
 -- hum, the rope shaking). Rising a little, the game should not land him (unverified).
@@ -1141,7 +1192,7 @@ local PIERCE = 8               -- art px the gem's tip is drawn into the block i
 -- shows TURN_POSE for TURN_POSE_TICKS, then FACE_POSE for FACE_TICKS.
 local TURN_POSE, TURN_POSE_TICKS = 177, 3
 local FACE_POSE, FACE_TICKS = 178, 8
-local HAND_LOG_LINES = 6       -- capped log per stage: the string's start vs his drawn hand, when they differ
+local HAND_LOG_LINES = 60       -- capped log per stage: the string's start vs his drawn hand, when they differ
 local MAX_SPIN = 4             -- rad/s: the most swing a hook from the air starts with
 local FLOOR_SCAN = 400         -- px under the hook the reel looks for the floor
 local CELL = 16                -- px of a terrain cell
@@ -1213,6 +1264,7 @@ local function hang_pose(p, g)
   local deg = -math.deg(g.theta) * (g.copy_facing or p.facing or 1)   -- (clockwise on screen, facing right: builder)
   deg = math.floor(deg / ART.hang_step + 0.5) * ART.hang_step
   deg = math.max(-ART.hang_max, math.min(ART.hang_max, deg))
+  g.pose_facing = p.facing              -- (the facing this pose is for: grapple_update)
   g.pose_k = k                          -- (v52: the pose number, for the copy swing log and mock_online 3e)
   return ART.hang[k][deg]
 end
@@ -1236,6 +1288,57 @@ local function rope_clear(p, g, len, theta)   -- his box would be out of every b
     if solid(cell_at(x + o[1], y + o[2])) then return false end
   end
   return true
+end
+
+-- manifest 49: room to hang from a hook at (ax, ay) his hand is under? Returns false when it is closer than ROPE_MIN
+-- and his body has no room at ROPE_MIN under it (fly() then yanks the gem back); true, theta when it is closer: the
+-- rope's angle that moves him the least (his hand's own angle, held to MAX_SWING, else straight down); true when the
+-- rope is long enough already (hook() as before). Used by hook() and NET.fly() alike.
+function LAND.hook_room(p, g, ax, ay)
+  local sy = p.scale_y or 1
+  local hx, hy = hand(p, ART.throw[g.stance][g.aim])
+  -- (manifest 51: the hand was in a wall and the gem left from over himself: the rope's angle is measured from there,
+  -- else it would swing his box into that wall)
+  if g.from_self then hx = p.feet_x end
+  local dx, dy = hx - ax, hy - ay
+  local at = {ax = ax, ay = ay}
+  -- (manifest 51: a hook level with his hand or under it has no angle of its own: straight down)
+  local theta = dy > 0 and math.max(-MAX_SWING, math.min(MAX_SWING, math.atan(dx, dy))) or 0
+  if dy > 0 and dx * dx + dy * dy >= (ROPE_MIN * sy) ^ 2 then return true, g.from_self and theta or nil end
+  if rope_clear(p, at, ROPE_MIN * sy, theta) then return true, theta end
+  -- manifest 51: then the clear angle nearest straight down. The throwing hand is in front of him, so beside a wall
+  -- straight down from the hook puts his box in that wall: he hangs a little to his own side of it instead
+  local own_side = p.feet_x < ax and -1 or 1
+  for a = 0, MAX_SWING, LAND.ROOM_STEP do
+    if rope_clear(p, at, ROPE_MIN * sy, own_side * a) then return true, own_side * a end
+    if rope_clear(p, at, ROPE_MIN * sy, -own_side * a) then return true, -own_side * a end
+  end
+  return false
+end
+
+-- manifest 51 (user test 50: "the occasional time where grappling the ceiling doesn't trigger a hook when I'm right up
+-- against it even when there's enough space"): the raised throwing hand is 41-51 px over his feet and his box only
+-- 38, so close under a ceiling the gem started inside the block and from_below() never saw it enter. A throw up that
+-- starts in a block now starts under that block's face instead, at most down to his head's top, over his hand or else
+-- over himself (a wall in front of him). From there it flies as any other: it meets the ceiling from below at once.
+-- Where his head is in the block too (a ledge he is passing through) the start stays, and the gem comes back.
+-- Manifest 55 (user test 54, log 2026-12-14_21-38-05: three misses, all with his head's top at the ceiling's face or
+-- under a pixel inside it): pressed against a ceiling his head does not stop exactly at its face, so "his head is in
+-- the block" starts HEAD_IN px past his head's top.
+-- Used for his own throw and the copies' alike (grapple_update), so NET.hook_bits measures from the same start.
+function LAND.throw_start(p, g)
+  local x, y = g.from_x, g.from_y
+  g.from_self = nil
+  if g.dir_y >= 0 or not hookable(cell_at(x, y)) then return end
+  local head = p.feet_y - (LAND.HEAD_TOP - LAND.HEAD_IN) * (p.scale_y or 1)
+  for _, try_x in ipairs({x, p.feet_x}) do
+    for try_y = math.ceil(y), math.floor(head) do
+      if not hookable(cell_at(try_x, try_y)) then
+        g.from_x, g.from_y, g.from_self = try_x, try_y, try_x ~= x or nil   -- (from_self: see hook_room)
+        return
+      end
+    end
+  end
 end
 
 -- the floor top under (x, y) (nil if none within FLOOR_SCAN): past the hook's own cell, the first cell he stands on
@@ -1327,7 +1430,7 @@ local HITFX = {
                  {10, 11, 43, "WHITE", 0.7}, {12, 13, 50, "LAVENDER", 0.6}},
   DASH_STEP = 2,          -- art px further out on the phase's second tick
   FALL = 3,               -- art px the last phase's dashes drop per tick
-  LOG_LINES = 6,          -- capped log per stage of hit sounds played and not played
+  LOG_LINES = 60,          -- capped log per stage of hit sounds played and not played
   MAX = 8,                -- effects alive per player at once (an enemy crowd)
   KEEP_TICKS = 30,        -- ticks a strike's place is kept for its hit event (a strike lives 0.05 s = 3 ticks)
   lists = {}, at = {}, tick = 0,
@@ -1430,7 +1533,7 @@ end
 -- so v52 took such platforms for walls (unverified that this is the user's case: the wall log below tells). For a
 -- shape cell hod.cell_mask gives its kind and 16 row masks (rows[1] the top row, bit n = column n,
 -- HODMOD_REFERENCE_FOR_AI.md): only a "solid" shape stops a weapon, and only where its body has that pixel.
-HITFX.WALL_LOG_LINES = 6   -- capped per stage: which cell turned a weapon (code, shape kind)
+HITFX.WALL_LOG_LINES = 60   -- capped per stage: which cell turned a weapon (code, shape kind)
 function HITFX.blocks_at(x, y)
   local c = cell_at(x, y)
   if c == 0xFF then return true, c end
@@ -1529,11 +1632,15 @@ local function no_room(p, g)
   return top ~= nil and y > top - ROOM_LIFT * sy, top, y
 end
 
-local function room_log(p, g, what)                -- (capped: 8 lines per stage)
+local function room_log(p, g, what, no_rope)       -- (capped: 60 lines per stage)
   local v = hod.vars(p)
   if v.room_log_stage ~= STAGE then v.room_log_stage, v.room_log = STAGE, 0 end
-  if v.room_log >= 8 then return end
+  if v.room_log >= 60 then return end
   v.room_log = v.room_log + 1
+  if no_rope or not (g.len and g.theta) then       -- (manifest 49: a hook refused before the rope was set up)
+    hod.log("info", string.format("tomba room: %s (feet y %.0f)", what, p.feet_y or 0))
+    return
+  end
   local _, top, y = no_room(p, g)
   hod.log("info", string.format("tomba room: no room to hang (y %.0f, floor %s, rope %.0f): %s", y, tostring(top),
                                 g.len, what))
@@ -1547,16 +1654,22 @@ local let_go                                       -- (defined below hook(), whi
 -- into one (he drops).
 local function hook(p, g, ax, ay)
   local sx, sy = p.scale_x or 1, p.scale_y or 1
+  local room, short_theta = LAND.hook_room(p, g, ax, ay)
+  if not room then                               -- (manifest 49: too close to hang and no room to move him: no hook)
+    room_log(p, g, "too close, no room under the hook: gem comes back", true)
+    return false
+  end
   local top = floor_under(ax, ay)
   local throw = ART.throw[g.stance][g.aim]
   local hx, hy = hand(p, throw)
   local dx, dy = hx - ax, hy - ay
   g.phase, g.ax, g.ay, g.ticks, g.climb_ticks, g.stopped = "hang", ax, ay, 0, nil, false
+  g.flight, g.flight_jump, g.land_watch = nil, nil, nil   -- (manifest 47: hooked mid-flight, the rope has him now)
   g.burst = {ticks = 0, x = ax, y = ay}          -- (the sparkle burst on the hook point)
   hod.sound("TOMBA_WALL", ax, ay)                -- (v38: the wall sound; v33, user test v32: "when the grapple hooks the ceiling ... no sound")
   g.swing_dir, g.turn_ticks, g.turn_dir = nil, 0, nil   -- (swing(): the way he last swung, the turn pose's ticks)
   g.len = math.max(ROPE_MIN * sy, math.min(g.reach * sx, math.sqrt(dx * dx + dy * dy)))
-  g.theta, g.omega = math.atan(dx, dy), 0        -- (from straight down; + = right of the hook)
+  g.theta, g.omega = short_theta or math.atan(dx, dy), 0   -- (from straight down; + = right of the hook)
   g.body_hx, g.body_hy, g.body_pose, g.next_pose = hx, hy, throw, nil   -- (his body this tick: still where it stood)
   -- the rope never hangs his feet lower than LIFT above the floor under the hook: from the ground he is reeled up to
   -- there (user spec), from the air too when the rope is longer (v10 let him swing into the floor)
@@ -1693,19 +1806,24 @@ function LAND.cell(x, y)
   return floor_at(c), c
 end
 
--- the floor's surface in the cell whose top is top, at x: the game's own floor push-out from the cell's bottom row
--- (hod.floor_push: below 0 = the floor is that far up; HODMOD_REFERENCE_FOR_AI.md "The floor below a point"), so a
--- slope or a half block lands him on its real surface. v15-v43 always took the cell top (unverified that this is the
--- chapter 14 float: the landing watch below tells). No push there (nil or 0): the cell top, as before.
+-- his feet row standing on the floor in the cell whose top is top, at x: the game's own floor push-out from the cell's
+-- bottom row (hod.floor_push: below 0 = the floor is that far up; HODMOD_REFERENCE_FOR_AI.md "The floor below a
+-- point"), so a slope or a half block lands him on its real surface. A full block pushes -CELL from its bottom row,
+-- which is top - 1: the row above the block, where his feet stand (his position is one lower: FEET_TO_POSITION).
+-- Manifests 44-47 took this row for his position, so every landing on a full block held him 1 px up with no speed;
+-- the game lifted him a cell and the float recovery showed the fall frames (PC log 2026-12-14_19-29-22: "landed ...
+-- 2351", then y 2335, "floating at y 2336"; user test 47: "he will freeze into his falling pose for a frame or two
+-- after landing"). No push there (nil or 0): the row above the cell top, as v15-v43 stood him.
 function LAND.surface(x, top)
   local push = hod.floor_push and hod.floor_push(x, top + CELL - 1)
   if push and push < 0 and push >= -CELL then return top + CELL - 1 + push end
-  return top
+  return top - 1
 end
 
--- the floor surface his feet cross falling from y to ny at x (under his middle or either side of his box; the highest
--- of them), else nil. Every cell from y down to ny is looked at (v15-v43 only ny's cell, so a surface lower in the
--- cell above was missed)
+-- the landing position (his position, not his feet: LAND.surface + FEET_TO_POSITION) he crosses falling from position
+-- y to ny at x (under his middle or either side of his box; the highest of them), else nil. Every cell from y down to
+-- ny is looked at (v15-v43 only ny's cell, so a surface lower in the cell above was missed). A full block gives its
+-- cell top, the position the climb and v15-v43 stood him at.
 -- Second result: that surface's cell top when it lies inside the cell (a slope or part block), else nil.
 local function floor_crossed(x, y, ny)
   local best, best_top = nil, nil
@@ -1714,9 +1832,9 @@ local function floor_crossed(x, y, ny)
     for top = math.floor(y / CELL) * CELL, math.floor(ny / CELL) * CELL, CELL do
       if LAND.cell(fx, top) then
         if not solid(cell_at(fx, top - 1)) then
-          local surface = LAND.surface(fx, top)
-          if surface >= y and surface <= ny and (not best or surface < best) then
-            best, best_top = surface, (surface > top) and top or nil
+          local pos = LAND.surface(fx, top) + FEET_TO_POSITION
+          if pos >= y and pos <= ny and (not best or pos < best) then
+            best, best_top = pos, (pos > top) and top or nil
           end
         end
         break                                       -- (this foot's first floor going down)
@@ -1747,19 +1865,27 @@ function LAND.watch_step(p, g)
   local w = g.land_watch
   w.ticks = w.ticks + 1
   local st, grounded = hod.get(p, "state"), hod.get(p, "grounded")
-  local y, vy = hod.get(p, "y"), hod.get(p, "velocity.y")
+  local x, y, vy, vx = hod.get(p, "x"), hod.get(p, "y"), hod.get(p, "velocity.y"), hod.get(p, "velocity.x")
   local fx = p.feet_x or w.x
   local _, code, kind = LAND.cell(fx, (y or w.y) + 1)
   local v = hod.vars(p)
   if v.land_log_stage ~= STAGE then v.land_log_stage, v.land_log, v.land_log_key = STAGE, 0, nil end
-  local key = string.format("%s/%s/%s", tostring(st), tostring(grounded), tostring(y and math.floor(y)))
+  local key = string.format("%s/%s/%s/%s", tostring(st), tostring(grounded), tostring(y and math.floor(y)),
+                            tostring(x and math.floor(x / 4)))   -- (x to 4 px: a slide shows, a 1 px wobble does not)
   if key ~= v.land_log_key and v.land_log < LAND.LOG_LINES then
     v.land_log_key, v.land_log = key, v.land_log + 1
-    hod.log("info", string.format("tomba land: tick %d state %s grounded %s y %s vy %s surface %.0f cell 0x%02X %s",
-                                  w.ticks, tostring(st), tostring(grounded), tostring(y and math.floor(y)),
-                                  tostring(vy and math.floor(vy)), w.y, code or 0, kind or "stock"))
+    hod.log("info", string.format("tomba land: tick %d state %s grounded %s x %s (landed %.0f) y %s vx %s vy %s "
+                                  .. "surface %.0f cell 0x%02X %s held 0x%X", w.ticks, tostring(st), tostring(grounded),
+                                  tostring(x and math.floor(x)), w.x, tostring(y and math.floor(y)),
+                                  tostring(vx and math.floor(vx)), tostring(vy and math.floor(vy)), w.y, code or 0,
+                                  kind or "stock", g.held or 0))
   end
-  if grounded or (st and st >= STATE_HURT_FIRST and st <= STATE_DEATH) then g.land_watch = nil return end
+  if st and st >= STATE_HURT_FIRST and st <= STATE_DEATH then g.land_watch = nil return end
+  if grounded then w.grounded = true end
+  if w.grounded then                               -- (grounded: only watched, for the log, until WATCH_TICKS)
+    if w.ticks >= LAND.WATCH_TICKS then g.land_watch = nil end
+    return
+  end
   if w.ticks > 2 and y and w.last_y and math.abs(y - w.last_y) < 0.5 then w.still = w.still + 1 else w.still = 0 end
   w.last_y = y
   if w.still >= LAND.STUCK_TICKS then
@@ -1825,7 +1951,7 @@ local function flight_step(p, g, dt)
     LAND.hand_to_game(p, f, slope_top)
     flight_log(p, "handed to the game's fall", f)
     g.flight = nil
-    g.land_watch = {ticks = 0, still = 0, x = f.x, y = landed}
+    g.land_watch = {ticks = 0, still = 0, x = f.x + f.x_off, y = landed}
     return
   end
   if landed then ny = landed end
@@ -1842,7 +1968,7 @@ local function flight_step(p, g, dt)
     hod.set(p, "velocity.y", 0)                    -- game's own landing takes him)
     hod.set(p, "velocity.x", 0)
     g.flight = nil
-    g.land_watch = {ticks = 0, still = 0, x = f.x, y = f.y}
+    g.land_watch = {ticks = 0, still = 0, x = f.x + f.x_off, y = f.y}
   end
 end
 
@@ -1882,7 +2008,7 @@ end
 -- one tick of the rope: reel, climb, swing; then hold his body where the rope puts it
 local function swing(p, g, dt)
   local sx, sy = p.scale_x or 1, p.scale_y or 1
-  local held = g.held or 0
+  local held = g.rope_held or g.held or 0         -- (manifest 50: no way while a weapon is out: input)
   local dir = (bit(held, RIGHT) and 1 or 0) - (bit(held, LEFT) and 1 or 0)
   g.ticks = g.ticks + 1
   keep_falling(p)                                -- (a game state change, hurt aside, puts him back in the fall state)
@@ -1965,7 +2091,7 @@ end
 -- px from a point's centre the gem's path must pass to take it (its radius is 0). v33 24 (was 12; user test v32:
 -- "double the diameter at which we hit magnes points with grapple, I want the grapple to magnet to the point")
 local MAGNET_REACH = 24
-local MAGNET_LOG_LINES = 6       -- capped log per stage: how many candidates the scan sees, and hooks on them
+local MAGNET_LOG_LINES = 60       -- capped log per stage: how many candidates the scan sees, and hooks on them
 
 local function magnet_log(p, what, x, y)
   local v = hod.vars(p)
@@ -2024,14 +2150,20 @@ local function fly(p, g, dt)
     local x, y = x0 + dx * i / steps, y0 + dy * i / steps
     local lx, ly = x0 + dx * (i - 1) / steps, y0 + dy * (i - 1) / steps     -- (the gem's tip rests on the surface)
     local mx, my = magnet_near(g, lx, ly, x, y)
-    if mx then
+    if mx and hook(p, g, mx, my) then              -- (manifest 49: hook() may refuse one with no room: it yanks back)
       magnet_log(p, "hooked", mx, my)
-      hook(p, g, mx, my)
       return
     end
     if mx or hookable(cell_at(x, y)) then
-      local hx, hy = hand(p, ART.throw[g.stance][g.aim])
-      if not mx and ly <= hy - HOOK_ABOVE * sy and from_below(lx, ly, x, y) and hook(p, g, lx, ly) then return end
+      if not mx and g.dir_y < 0 then                 -- (manifest 51: each refusal says why, within room_log's cap)
+        local high, below = LAND.hook_high_enough(p, g, ly), from_below(lx, ly, x, y)
+        if high and below then
+          if hook(p, g, lx, ly) then return end
+        else
+          room_log(p, g, string.format("no hook at (%.0f, %.0f): %s; thrown from (%.0f, %.0f)", lx, ly,
+                   high and "not met from below" or "under his head", g.from_x, g.from_y), true)
+        end
+      end
       g.gx, g.gy = lx, ly
       g.phase, g.t, g.turn_x, g.turn_y = "yank", 0, lx, ly        -- (a wall or a floor: it comes back)
       HITFX.add(p, lx, ly, "TOMBA_WALL")                           -- (v32: the hit effect on a wall too)
@@ -2083,6 +2215,10 @@ local function draw_grapple(p, g, hx, hy)
   local hooked = g.phase == "hang" or g.phase == "land"
   if hooked then gx, gy = g.ax, g.ay end
   if not gx then return end
+  -- manifest 51 (user test 50: "the string does float above his head while he charges, lets just extend it downward
+  -- more into his sprite, just make sure he renders in front of it"): no weapon pose holds the rope, so it runs on
+  -- down to his seat; draw_stretched queues it before his body, so he covers it. (hx, hy): the hang hand, HANG_FEET up
+  if hooked and state(p).phase then hy = hy + (HANG_FEET - LAND.STRING_IN) * (p.scale_y or 1) end
   local ux, uy = gx - hx, gy - hy
   if g.phase == "out" then ux, uy = g.dir_x, g.dir_y end
   local d = math.sqrt(ux * ux + uy * uy)
@@ -2141,9 +2277,14 @@ local function grapple_update(p, g, dt)
       g.dir_x, g.dir_y = v[1] * (p.facing or 1), v[2]
       g.throw_facing = p.facing or 1               -- (the arcs and the yank keep it if he turns: v22)
       g.from_x, g.from_y = hand(p, ART.throw[g.stance][g.aim])
+      LAND.throw_start(p, g)
       g.gx, g.gy = g.from_x, g.from_y
       g.move_x, g.move_y, g.last_gx, g.last_gy, g.slash_ticks, g.burst = nil, nil, nil, nil, nil, nil
-      g.jumped, g.flight = false, nil
+      -- manifest 47 (user test of 46: hang, jump, air jump, grapple the ceiling: sometimes no hook and he floated
+      -- slowly down or up in the fall pose): a throw in the air no longer ends the script's flight. Ending it left
+      -- the game with the flight's last speed written and no fall of its own (the MOCK_FROZEN case: a written speed
+      -- stops the game's gravity), so he drifted at that speed. The flight goes on until he lands or hook() ends it.
+      g.jumped = false
       play(p, "TOMBA_THROW")
     end
   elseif g.phase == "hang" then
@@ -2158,10 +2299,10 @@ local function grapple_update(p, g, dt)
     if hurt_now and not g.hurt_seen then
       g.hurt_seen = true
       local vx, vy = hod.get(p, "velocity.x") or 0, hod.get(p, "velocity.y") or 0
-      heavy = math.abs(vx) > 60 or vy < -60 or st > STATE_HURT_FIRST
+      heavy = (math.abs(vx) > 60 and not g.turned_now) or vy < -60 or st > STATE_HURT_FIRST
       local v = hod.vars(p)
       if v.hurt_log_stage ~= STAGE then v.hurt_log_stage, v.hurt_log = STAGE, 0 end
-      if v.hurt_log < 8 then
+      if v.hurt_log < 60 then
         v.hurt_log = v.hurt_log + 1
         hod.log("info", string.format("tomba hurt: hanging, state %d v (%.0f, %.0f): %s", st, vx, vy,
                                       heavy and "let go" or "powered through"))
@@ -2185,7 +2326,9 @@ local function grapple_update(p, g, dt)
   if g.phase == "charge" or g.phase == "windup" then
     pose = pose_of(g)
   elseif g.phase == "hang" or g.phase == "land" then
-    pose = g.body_pose or hang_pose(p, g)
+    pose = g.body_pose
+    -- (manifest 54: last tick's pose was picked for the facing he had then; turned since, it would show mirrored)
+    if not pose or g.pose_facing ~= p.facing then pose = hang_pose(p, g) end
     hand_check(p, g)
     draw_grapple(p, g, g.body_hx, g.body_hy)       -- (from the hand of the body drawn now: v10's gap, user test)
     return pose
@@ -2309,7 +2452,7 @@ end
   local FLAME_LIFE = 20          -- ticks a puff lasts
   local FLAME_SCALE_FROM, FLAME_SCALE_TO = 0.7, 1.5   -- its size (times the 18 px glow) when new and when gone
   local FLAME_OPACITY = 0.8      -- a new puff's opacity (the capture's puffs are see-through)
-  local RANG_LOG_LINES = 8       -- capped log per stage: weapon picks, throws and catches
+  local RANG_LOG_LINES = 80       -- capped log per stage: weapon picks, throws and catches
 
   local function rang_log(p, fmt, ...)
     local v = hod.vars(p)
@@ -2550,9 +2693,11 @@ end)()
 --     both in NET.UNIT px (the reach is at most 162 px charged; a magnet point is at most MAGNET_REACH 24 off the line)
 --   LET_GO 4: bit 0 jumped
 --   CANCEL 5: bits 0-2 the weapon (a charge that ended with no throw)
+--   POSE 7 (manifest 57): bits 0-5 as CHARGE: he crouched, stood up or aimed another way while charging (older builds
+--     ignore kind 7)
 NET = {
   NAME = "tw",
-  CHARGE = 1, THROW = 2, HOOK = 3, LET_GO = 4, CANCEL = 5, QUICK = 6,
+  CHARGE = 1, THROW = 2, HOOK = 3, LET_GO = 4, CANCEL = 5, QUICK = 6, POSE = 7,
   WEAPONS = {[0] = "blackjack", "wood", "stone", "iron", "grapple"},
   CODE = {blackjack = 0, wood = 1, stone = 2, iron = 3, grapple = 4},
   AIMS = {[0] = "forward", "diagonal", "up"},
@@ -2560,6 +2705,11 @@ NET = {
   THROWN = {windup = true, out = true, thrown = true},   -- a weapon's phases once the button was let go
   QUEUE_MAX = 16,      -- messages waiting to go (a burst of boomerangs; 4 a second go out)
   QUEUE_TICKS = 150,   -- a message waiting longer (2.5 s at 60 ticks/s) is dropped: too late to show
+  -- manifest 57: a charge's new pose goes out only once it held this long, and at most 2 a second, so that waving the
+  -- stick leaves half of hod.net's 4 a second for the throw and the let-go (both values chosen, not measured)
+  POSE_BITS = 0x38,    -- (NET.weapon_bits: crouched, aim)
+  POSE_HOLD = 4,       -- ticks
+  POSE_GAP = 30,       -- ticks between two POSE messages
   UNIT = 2,            -- px per HOOK unit (along 0-127 -> 254 px, across -32..31 -> -64..62 px)
   WAIT_TIME = 0.4,     -- s a copy's gem waits where it met a block for the owner's HOOK before it comes back
   CHARGE_LIMIT = 12,   -- s a copy's charge may last with no THROW (a lost message) before it is dropped
@@ -2600,7 +2750,7 @@ NET = {
   DIR_MIN_OMEGA = 0.3, -- v52: rad/s: the copy's pendulum must move faster than this for its way to count
   DIR_HOLD = 4,        -- v52: ticks a new swing way must hold before the copy turns (turn pose, mirror)
   AMP_SMOOTH = 0.08,   -- v52: share of each tick's swing size (from the pendulum's energy) the shown size takes
-  LOG_LINES = 16,      -- capped log per stage: messages sent and received (each machine's hodproxy.log)
+  LOG_LINES = 160,      -- capped log per stage: messages sent and received (each machine's hodproxy.log)
 }
 
 -- v50: the copy's facing for its hang pose and draw: the synced facing, taken only once it has held a new way for
@@ -2629,14 +2779,45 @@ end
 
 -- ---- his own machine: what changed this tick, queued, then sent at hod.net's pace
 
+-- each tick, before the weapon is drawn: crouched <-> the raised rope poses as he takes or leaves the rope. A throw that
+-- outlasts his let-go must not stay raised, and another machine's copy only hears "crouched" (NET.weapon_bits).
+-- Manifest 57 (user test 56: "On the other players screen, if I jump/drop out of a hang while charging a weapon, I stay
+-- in the crouched charging pose for them"): his own charge_step picks the stance again each tick (stance_of: standing in
+-- the air), a copy's does not, so a copy still charging stands up here at once; a POSE follows if he lands crouched.
+function NET.rope_stance(w, hanging, own)
+  if hanging and w.stance == "crouch" then w.stance = "rope"
+  elseif not hanging and w.stance == "rope" then
+    w.stance = not own and w.phase == "charge" and "stand" or "crouch"
+  end
+end
+
+-- manifest 54: his own machine, each tick before anything reads his facing: the turn asked for on the rope (input:
+-- g.turn_to). Whether the game turns him by itself in the fall state is not known, so hod.facing writes the facing word
+-- (ctrl+592, the one p.facing reads) when it did not. The capped log tells which of the two it was.
+function NET.rope_turn(p, g)
+  local to = g.turn_to
+  g.turn_to, g.turned_now = nil, to ~= nil       -- (turned_now: the press gave him a speed: the hurt test skips it)
+  if not to or g.phase ~= "hang" then return end
+  local by = "the game"
+  if p.facing ~= to then by = hod.facing(p, to) and "hod.facing" or "nothing (hod.facing refused)" end
+  g.turn_logs = (g.turn_logs or 0) + 1
+  if g.turn_logs > 20 then return end            -- (the net log has 80 lines a stage: leave it the rest)
+  NET.log(p, "rope turn to %d by %s, facing now %s", to, by, tostring(p.facing))
+end
+
 function NET.weapon_bits(w, code)
-  return code | (w.stance == "crouch" and 8 or 0) | ((NET.AIM_CODE[w.aim] or 0) << 4) | (w.full and 64 or 0)
+  return code | (w.stance ~= "stand" and 8 or 0) | ((NET.AIM_CODE[w.aim] or 0) << 4) | (w.full and 64 or 0)
          | (w.evolved and 128 or 0)
 end
 
 function NET.push(n, kind, payload)
   local q = n.queue
   local last = q[#q]
+  if (kind == NET.THROW or kind == NET.CANCEL) and last and last.kind == NET.POSE
+     and last.payload & 7 == payload & 7 then
+    table.remove(q)                                -- (the throw carries the pose itself; a cancel needs none)
+    last = q[#q]
+  end
   if kind == NET.THROW and last and last.kind == NET.CHARGE and last.payload & 7 == payload & 7 then
     last.kind, last.payload = NET.QUICK, payload   -- (its charge has not gone yet: one message for both)
     return
@@ -2645,11 +2826,35 @@ function NET.push(n, kind, payload)
   q[#q + 1] = {kind = kind, payload = payload & 0x1FFF, tick = n.tick}
 end
 
--- a weapon's phase change (key: the field of n keeping its phase last tick)
+-- manifest 57: a charge's stance or aim that changed since the last message about it (key as NET.track's)
+function NET.track_pose(n, key, w, code)
+  local bits = NET.weapon_bits(w, code)
+  local pose = bits & NET.POSE_BITS
+  local seen = n.poses[key]
+  if pose == seen.sent then seen.new = nil return end
+  if pose ~= seen.new then seen.new, seen.since = pose, n.tick end
+  if n.tick - seen.since < NET.POSE_HOLD then return end
+  local last = n.queue[#n.queue]
+  if last and (last.kind == NET.CHARGE or last.kind == NET.POSE) and last.payload & 7 == code then
+    last.payload = bits                            -- (still waiting to go: it takes the new pose along)
+  elseif n.tick - (n.pose_tick or -NET.POSE_GAP) >= NET.POSE_GAP then
+    n.pose_tick = n.tick
+    NET.push(n, NET.POSE, bits)
+  else
+    return                                         -- (too soon after the last one: tried again next tick)
+  end
+  seen.sent, seen.new = pose, nil
+end
+
+-- a weapon's phase change (key: the field of n keeping its phase last tick), or a new pose within its charge
 function NET.track(n, key, w, code)
   local was, now = n[key], w.phase
-  if was == now then return end
+  if was == now then
+    if now == "charge" then NET.track_pose(n, key, w, code) end
+    return
+  end
   n[key] = now
+  if now == "charge" then n.poses[key] = {sent = NET.weapon_bits(w, code) & NET.POSE_BITS} end
   if now == "charge" then
     NET.push(n, NET.CHARGE, NET.weapon_bits(w, code))
   elseif now and NET.THROWN[now] and (was == nil or was == "charge") then
@@ -2684,7 +2889,7 @@ end
 function NET.watch(p, s)
   if not (hod.net and hod.net.send) then return end
   local n = s.net
-  if not n then n = {queue = {}, tick = 0} s.net = n end
+  if not n then n = {queue = {}, tick = 0, poses = {}} s.net = n end
   n.tick = n.tick + 1
   NET.track(n, "w", s, NET.CODE[s.weapon] or 0)
   NET.track_grapple(n, s.grapple)
@@ -2735,6 +2940,12 @@ function NET.receive(sender, value)
   if kind == NET.CANCEL then
     if name == "grapple" or w.weapon == name then w.phase = nil end
     return
+  elseif kind == NET.POSE then                       -- (only a charge still running here takes it)
+    if w.phase == "charge" and (name == "grapple" or w.weapon == name) then
+      w.stance = bits & 8 ~= 0 and "crouch" or "stand"
+      w.aim = NET.AIMS[(bits >> 4) & 3] or "forward"
+    end
+    return
   elseif kind ~= NET.CHARGE and kind ~= NET.THROW and kind ~= NET.QUICK then
     return
   end
@@ -2780,7 +2991,7 @@ function NET.fly(p, g, dt)
     local x, y = x0 + dx * i / steps, y0 + dy * i / steps
     local lx, ly = x0 + dx * (i - 1) / steps, y0 + dy * (i - 1) / steps
     local mx, my = magnet_near(g, lx, ly, x, y)
-    if mx then
+    if mx and LAND.hook_room(p, g, mx, my) then   -- (manifest 49: as fly(), no hook where he has no room)
       g.gx, g.gy, g.phase, g.t = mx, my, "wait", 0
       return
     end
@@ -2789,8 +3000,7 @@ function NET.fly(p, g, dt)
       -- back. This only happens on the spare test instance"): v34-v52 waited WAIT_TIME at every block, but his
       -- machine (fly) only hooks a block above his hand met from below; a wall or a floor yanks at once there and
       -- sends no message. The copy now runs the same test: only a place his machine could hook waits for HOOK.
-      local hx, hy = hand(p, ART.throw[g.stance][g.aim])
-      if ly <= hy - HOOK_ABOVE * (p.scale_y or 1) and from_below(lx, ly, x, y) then
+      if LAND.hook_high_enough(p, g, ly) and from_below(lx, ly, x, y) and LAND.hook_room(p, g, lx, ly) then
         g.gx, g.gy, g.phase, g.t = lx, ly, "wait", 0
       else
         g.gx, g.gy = lx, ly
@@ -2863,7 +3073,9 @@ function NET.draw_body(p, s, want)
   local d = s.grapple and s.grapple.net_draw
   if not d then return false end
   s.grapple.net_draw = nil
-  local frame = d.frame or want or (p.body and p.body.frame)
+  -- manifest 50: a weapon out on the rope shows its pose (want) at the hang's feet place, the way he faces
+  local weapon_out = s.phase ~= nil and want ~= nil
+  local frame = weapon_out and want or d.frame or want or (p.body and p.body.frame)
   if not frame then return false end
   local v = hod.vars(p)
   if v.body_want ~= "hidden" or v.body_stage ~= STAGE then
@@ -2872,7 +3084,8 @@ function NET.draw_body(p, s, want)
   end
   if frame ~= v.net_drawn_frame then v.net_pose_changes = (v.net_pose_changes or 0) + 1 end   -- (v51 log)
   v.net_drawn_frame = frame
-  draw_part(p, frame, d.x, d.y, {flip = (d.facing or p.facing or 1) < 0, scale_x = p.scale_x or 1, scale_y = p.scale_y or 1,
+  local facing = weapon_out and p.facing or d.facing or p.facing or 1
+  draw_part(p, frame, d.x, d.y, {flip = facing < 0, scale_x = p.scale_x or 1, scale_y = p.scale_y or 1,
                                  relative = "after_body", tint = NET.DEBUG_TINT_COPY})
   return true
 end
@@ -2951,7 +3164,7 @@ function NET.hang(p, g, dt)
   local v = hod.vars(p)                                            -- (capped: 8 lines a stage, every 15th tick)
   if v.hang_log_stage ~= STAGE then v.hang_log_stage, v.hang_log, v.hang_fresh = STAGE, 0, 0 end
   if fresh then v.hang_fresh = v.hang_fresh + 1 end
-  if g.ticks % 15 == 0 and v.hang_log < 8 then
+  if g.ticks % 15 == 0 and v.hang_log < 60 then
     v.hang_log = v.hang_log + 1
     hod.log("info", string.format("tomba net: copy swing tick %d: %d new positions so far, measured %.0f deg, "
             .. "shown %.0f deg, speed %.2f rad/s; v48 feet y %.1f, len measured %.1f shown %.1f, state %s, vy %s; "
@@ -3841,8 +4054,82 @@ end
 local DIVE = {
   MAX_TICKS = 45,        -- ... and at most (held down longer, he is crouching: the game's crouch shows)
   STATE_CROUCH = 7,      -- (charhost simon.json "native": 7 crouch)
-  LOG_LINES = 6,         -- capped log per stage: each landing's state (to see which state the game lands him in)
+  LOG_LINES = 60,         -- capped log per stage: each landing's state (to see which state the game lands him in)
+  -- manifest 49, the heavy landing (user test 48; manifest 48 put it on the game's anim 6, which never played it):
+  -- after a fall of HEAVY_FALL_PX or more, 134 (the squat) at once for HEAVY_SQUAT_TICKS, then 135 (rising) for
+  -- HEAVY_RISE_TICKS, then the game's own frame (idle). A walk, jump, crouch, hit or weapon ends it early.
+  HEAVY_FALL_PX = 112,      -- art px from the top of the fall to the floor: 7 cells, above a ground jump's fall
+                            -- (about 73-85 px in game logs; a guess, tune from the "tomba heavy landing" lines)
+  HEAVY_SQUAT_TICKS = 10,   -- (a guess)
+  HEAVY_RISE_TICKS = 6,     -- (a guess)
+  -- manifest 50 (user test 49: "he still flickers for a single frame in the crouched position afterwards"): the
+  -- game's own landing (state 17/18, or a crouch frame 55/56) can outlast squat + rise by a tick or more, and its
+  -- crouch frame showed. Past squat + rise, 135 stays up while the game is still landing (not standing: state 1 with
+  -- a stand frame), at most HEAVY_MAX_TICKS in all. Each end is logged (capped) with the state and frame it ended on.
+  HEAVY_MAX_TICKS = 40,
+  HEAVY_LOG_MIN_PX = 32,    -- landings from at least this high are logged (2 cells: not every step off a slope)
+  HEAVY_LOG_LINES = 60,     -- capped log per stage
+  -- the game's states a heavy landing shows over (charhost simon.json: 1 stand, 15 fall (its first grounded tick),
+  -- 17/18 landing, 19/20 landing after a dive kick or knock-back)
+  HEAVY_STATES = {[1] = true, [15] = true, [17] = true, [18] = true, [19] = true, [20] = true},
 }
+
+-- manifest 49: each tick (every machine: it reads his position, grounded flag and state): the heavy landing's pose,
+-- or nil. The fall is measured from the highest point since he last stood or hung on the rope.
+function DIVE.heavy(p, s)
+  local st = hod.get(p, "state")
+  local grounded = hod.get(p, "grounded") == true
+  local y = p.feet_y
+  local hanging = s.grapple.phase == "hang" or s.grapple.phase == "land"
+  local busy = s.phase or s.grapple.phase or s.slide or s.dive_land or (st and st >= STATE_HURT_FIRST)
+  if hanging or not y then
+    s.heavy_top, s.heavy = nil, nil
+    return nil
+  end
+  if not grounded then
+    s.heavy_top, s.heavy = math.min(s.heavy_top or y, y), nil
+    return nil
+  end
+  local h = s.heavy
+  if h then
+    h.ticks = h.ticks + 1
+    local frame = p.body and p.body.frame
+    local still_landing = (st ~= 1 and st ~= 15) or (frame and DIVE.crouch_frame(frame))
+    local over = h.ticks > DIVE.HEAVY_SQUAT_TICKS + DIVE.HEAVY_RISE_TICKS and not still_landing
+    if over or h.ticks > DIVE.HEAVY_MAX_TICKS or busy or not DIVE.HEAVY_STATES[st] then
+      s.heavy = nil
+      if p.is_local == true then
+        local v = hod.vars(p)
+        if (v.heavy_end_log or 0) < DIVE.HEAVY_LOG_LINES then
+          v.heavy_end_log = (v.heavy_end_log or 0) + 1
+          hod.log("info", string.format("tomba heavy landing end: tick %d, state %s, frame %s: %s", h.ticks,
+                                        tostring(st), tostring(frame), over and "stood up" or
+                                        (h.ticks > DIVE.HEAVY_MAX_TICKS and "max ticks" or (busy and "busy" or "state"))))
+        end
+      end
+      return nil
+    end
+    return h.ticks <= DIVE.HEAVY_SQUAT_TICKS and ART.heavy.squat or ART.heavy.rise
+  end
+  local top = s.heavy_top
+  s.heavy_top = nil
+  if not top then return nil end
+  local fall = y - top
+  local heavy = fall >= DIVE.HEAVY_FALL_PX * (p.scale_y or 1) and not busy and DIVE.HEAVY_STATES[st] == true
+  if p.is_local == true and fall >= DIVE.HEAVY_LOG_MIN_PX then
+    local v = hod.vars(p)
+    if v.heavy_log_stage ~= STAGE then v.heavy_log_stage, v.heavy_log, v.heavy_end_log = STAGE, 0, 0 end
+    if v.heavy_log < DIVE.HEAVY_LOG_LINES then
+      v.heavy_log = v.heavy_log + 1
+      hod.log("info", string.format("tomba heavy landing: fall %.0f px (heavy from %d), state %s, frame %s: %s",
+                                    fall, DIVE.HEAVY_FALL_PX, tostring(st), tostring(p.body and p.body.frame),
+                                    heavy and "plays 134/135" or (busy and "busy" or "light")))
+    end
+  end
+  if not heavy then return nil end
+  s.heavy = {ticks = 1}
+  return ART.heavy.squat
+end
 
 function DIVE.crouch_frame(frame)
   for _, r in ipairs(ART.dive.crouch or {}) do if r == frame then return true end end
@@ -3898,6 +4185,7 @@ function NET.tick(p, dt, own)
   local grapple_pose
   if own then
     EQUIP.stock(p)
+    NET.rope_turn(p, s.grapple)
     s.facing = p.facing
     flight_step(p, s.grapple, dt)
     step_sounds(p, s, dt)
@@ -3907,6 +4195,7 @@ function NET.tick(p, dt, own)
     grapple_pose = NET.grapple(p, s.grapple, dt)
   end
   local hanging = s.grapple.phase == "hang" or s.grapple.phase == "land"
+  NET.rope_stance(s, hanging, own)
   -- v21 (user test v20: an error in the boomerangs turned the whole script off, every attack was then Simon's whip):
   -- an error there is logged once and drops the boomerangs in the air; the rest of Tomba keeps running
   local rang_ok, rang_err = pcall(function() rangs_update(p, s, dt) draw_rangs(p, s) end)
@@ -3946,13 +4235,21 @@ function NET.tick(p, dt, own)
     end
     s.dive_land, s.dive_kicking, dive_pose = nil, nil, nil
   end
+  local heavy_ok, heavy_pose = pcall(DIVE.heavy, p, s)   -- (manifest 49: the heavy landing, logged and dropped as the dive's)
+  if not heavy_ok then
+    if not s.heavy_error_logged then
+      s.heavy_error_logged = true
+      hod.log("error", "tomba heavy landing: " .. tostring(heavy_pose))
+    end
+    s.heavy, s.heavy_top, heavy_pose = nil, nil, nil
+  end
   if not s.phase then
-    set_body(p, s, grapple_pose or slide_pose or dive_pose, hanging,
+    set_body(p, s, grapple_pose or slide_pose or dive_pose or heavy_pose, hanging,
              not grapple_pose and slide_pose and ART.slide.kick or nil)
     return
   end
   s.t, s.ticks = s.t + dt, s.ticks + 1
-  if own and hod.get(p, "grounded") then hod.set(p, "velocity.x", 0) end
+  if own and hod.get(p, "grounded") and not hanging then hod.set(p, "velocity.x", 0) end   -- (the rope holds him)
   if s.phase == "charge" or s.phase == "windup" then
     local thrown = charge_step(p, s, s.button or ATTACK, dt)
     if thrown and s.weapon ~= "blackjack" then   -- a boomerang: it flies on its own (rangs_update); he holds the throw
@@ -4011,10 +4308,11 @@ function NET.tick(p, dt, own)
     pose = pose_of(s)
   elseif (s.phase == "catch" and s.ticks >= CATCH_TICKS) or (s.phase == "thrown" and s.ticks >= RANG_THROW_TICKS) then
     s.phase, s.flail_key = nil, nil               -- (the next throw takes a new key)
-    set_body(p, s, nil)
+    -- manifest 50: on the rope straight back to the hang / swing pose (no game frame for a tick between)
+    set_body(p, s, hanging and grapple_pose or nil, hanging)
     return
   end
-  set_body(p, s, pose)
+  set_body(p, s, pose, hanging)                  -- (on the rope the raised crouched poses: rope_stance)
   if s.weapon == "blackjack" or not s.weapon then draw_blackjack(p, s, pose)
   elseif s.phase == "charge" or s.phase == "windup" then draw_rang_charge(p, s, pose) end
 end
