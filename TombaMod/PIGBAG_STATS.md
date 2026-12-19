@@ -32,7 +32,7 @@ All four bags copy the **Knife** row (subweapon 0x60F): pierce, power 4 / 24, MP
 | bag | what it does | hits per cast | power per hit (Lv1 / Lv9) |
 |---|---|---|---|
 | Blue | 3 spores (0.45/0.6/0.75 s), +-15 deg, 200 px/s, 2 s life, burst on hit/wall/floor | up to 3 | 4 / 24 each = 12 / 72 per cast |
-| Orange | boulder rolls 190 px/s on the floor, turns at walls, breaks at the 3rd wall or 10 s | every enemy it passes, again each 0.4 s | 4 / 24 |
+| Orange | (manifest 59) rock bounces in place, moves when hit, breaks on the first bounce after its life | every enemy it passes, again each 0.4 s | 4 / 24 |
 | Green | rock rises 110 px (x1.0), falls as a 45 deg meteor (x1.5, re-hit 0.25 s), explodes (x2.0) + 8 chunks | 3 phases | rise 4 / 24, fall 6 / 36, blast 8 / 48 |
 | Yellow | seashell 40 px/s accelerating to 420 px/s, 2.5 s, one hit then a puff | 1 | x1.5 = 6 / 36 |
 

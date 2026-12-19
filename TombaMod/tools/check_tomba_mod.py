@@ -15,6 +15,7 @@ It checks the files only; it does not run the game.
 import io
 import json
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -307,6 +308,76 @@ def check_ground(doc, tomba_pages):
     return "ground anims %s touch the floor" % out
 
 
+REST_FRAMES = {105: 0, 190: 0, 191: 0, 269: 0, 270: 0, 271: 0, 272: 0, 274: 0, 275: 0}
+# (manifest 59, the idle and the laugh: {bank frame: px its lowest row is under the floor row}; 272 is the nod's dip)
+
+
+def check_rest(z, doc, tomba_pages):
+    """The script's idle and laugh poses (ART.rest) exist and stand on the floor."""
+    import re
+    lua = z.read("files/behaviour/tomba.lua").decode("utf-8")
+    line = re.search(r"^  rest = \{(.*?)\},", lua, re.M)
+    records = {int(k): int(r) for k, r in re.findall(r"\[(\d+)\] = (\d+)", line.group(1))} if line else {}
+    if set(records) != set(REST_FRAMES):
+        raise SystemExit("ART.rest has the bank frames %s, not %s" % (sorted(records), sorted(REST_FRAMES)))
+    for frame, record in sorted(records.items()):
+        bottom = max(y + h for x, y, page, u, v, w, h, flags in doc.frame_parts(record) if page in tomba_pages)
+        if bottom != REST_FRAMES[frame]:
+            raise SystemExit("rest check: bank frame %d's bottom is at %d, not %d" % (frame, bottom, REST_FRAMES[frame]))
+    return "idle and laugh poses %s stand on the floor" % sorted(records)
+
+
+def check_slide_kick(doc, behaviour):
+    """Every slide record (anim 7's and the downhill one the behaviour draws) has the taller attack box."""
+    x, y, w, h = M.SLIDE_SIMON_ATTACK
+    want = (x, y - M.SLIDE_ATTACK_UP, w, h + M.SLIDE_ATTACK_UP)
+    downhill = int(re.search(r"slide = \{downhill = (\d+)", behaviour).group(1))
+    records = [f for f, _d, _t in ss.anim_steps(doc.anims[M.SLIDE_ANIM])] + [downhill]
+    for record in records:
+        boxes = M.parts_with_tail(doc.frames[record])[0]
+        if len(boxes) != 2 or boxes[1] != want:
+            raise SystemExit("slide record %d has boxes %s; its attack box should be %s" % (record, boxes, want))
+    return "slide kick attack box %dx%d on records %s" % (w, want[3], records)
+
+
+def check_dive_kick(doc):
+    """Every dive kick record keeps its hurtbox (box 0) and has the enlarged attack box (box 1)."""
+    found = []
+    for a in M.DIVE_ANIMS:
+        want = M.dive_attack_box(M.DIVE_SIMON_ATTACK[a])
+        for frame, _delay, _tail in ss.anim_steps(doc.anims[a]):
+            boxes, _parts = M.parts_with_tail(doc.frames[frame])
+            if len(boxes) != 2 or boxes[1] != want:
+                raise SystemExit("dive kick anim %d (record %d) has boxes %s; its attack box should be %s"
+                                 % (a, frame, boxes, want))
+            found.append("anim %d %dx%d" % (a, want[2], want[3]))
+    return "dive kick attack boxes " + ", ".join(found)
+
+
+def check_weapon_kinds(z):
+    """Every weapon item whose fill blanks the swing sprites is kind "thrown", or boss Astarte crashes the game
+    (make_tomba_mod.py WEAPON_KIND_AT; the 2026-12-18 online crash)."""
+    items = [i for i in json.loads(z.read("hodmod.json"))["item_slots"] if i["kind"] == "weapon"]
+    blank = [i for i in items if any(at == 0x54 and value == 0xFF for at, _length, value in i.get("fill") or [])]
+    if len(blank) != len(M.TOMBA_ITEMS):
+        raise SystemExit("%d weapon items have no swing sprite, expected %d" % (len(blank), len(M.TOMBA_ITEMS)))
+    for item in blank:
+        if [M.WEAPON_KIND_AT, "u16", M.KIND_THROWN] not in item["set"]:
+            raise SystemExit("%s has no swing sprite and is not kind %d: Astarte would crash the game"
+                             % (item["id"], M.KIND_THROWN))
+    return "%d sprite-less weapons are kind %d (no Astarte crash)" % (len(blank), M.KIND_THROWN)
+
+
+def check_no_simon_subweapons(z):
+    """Manifest 68 (user 2026-12-18): Tomba may not use Simon's sub-weapons, so no overlay may give his seat's equip
+    bit to a sub-weapon table (NOTES/tomba-forms.md). His own pig bags are the package's rows, not overlays."""
+    overlays = json.loads(z.read("hodmod.json"))["overlays"]
+    given = [o["id"] for o in overlays if "subweaponset" in o["id"] + o["target"]]
+    if given:
+        raise SystemExit("these overlays give Tomba the game's sub-weapons: " + ", ".join(given))
+    return "%d overlays, none on a sub-weapon table" % len(overlays)
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MOD
     z = zipfile.ZipFile(path)
@@ -331,7 +402,11 @@ def main():
     texts = check_texts(z)
     blackjack = check_blackjack(z, doc, pages, col, top, tomba_rows)
     sounds = check_sounds(z)
-    ground = check_ground(doc, tomba_pages)
+    kinds = check_weapon_kinds(z)
+    print("sub-weapons: " + check_no_simon_subweapons(z))
+    ground = check_ground(doc, tomba_pages) + "; " + check_rest(z, doc, tomba_pages)
+    dive_kick = check_dive_kick(doc)
+    slide_kick = check_slide_kick(doc, z.read("files/behaviour/tomba.lua").decode("utf-8"))
     member_box = check_member_box(doc, tomba_pages)
     anims = sorted(set(range(min(ANIMS_DRAWN, len(doc.anims)))) | set(M.TOMBA_ANIMS))
     longest = max(len(ss.anim_steps(doc.anims[a])) for a in anims)
@@ -364,7 +439,10 @@ def main():
           % (tomba_rows, COLOUR_CHOICES, face_fill * 100, ", ".join(texts)))
     print("ok: blackjack %s" % blackjack)
     print("ok: %s" % sounds)
+    print("ok: %s" % kinds)
     print("ok: %s" % ground)
+    print("ok: %s" % dive_kick)
+    print("ok: %s" % slide_kick)
     print("ok: party member box record %d is %dx%d (box %dx%d)" % ((MEMBER_BOX_RECORD,) + member_box + MEMBER_BOX_MAX))
     return 0
 

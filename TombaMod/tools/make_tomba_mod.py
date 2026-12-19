@@ -46,6 +46,7 @@ import tomba_disc   # noqa: E402
 import magnes_points   # noqa: E402
 import tomba_model   # noqa: E402
 import tomba_fx_art   # noqa: E402
+import tomba_rock_model   # noqa: E402
 
 DEFAULT_TOMBA = r"F:\Program Files (x86)\Steam\steamapps\common\Tomba!"
 DEFAULT_EXE = os.path.join(ROOT, "_Releases", "CastlevaniaHOD", "HarmonyRecomp", "harmonyrecomp.exe")
@@ -53,7 +54,7 @@ DEFAULT_CONTENT = os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "
 # The release version others see (the folder name _Releases\Tomba_v<it>). Raise it only when the user asks for a
 # new release; the manifest's integer "version" below is the Mod Loader's update counter, a separate number.
 RELEASE_VERSION = "0.1"
-MANIFEST_VERSION = 57            # the Mod Loader's update counter: raise it with every build the user installs
+MANIFEST_VERSION = 71            # the Mod Loader's update counter: raise it with every build the user installs
 DEFAULT_OUT = os.path.join(ROOT, "_Releases", "Tomba_v" + RELEASE_VERSION, "tomba.hodmod")
 PREVIEW_DIR = os.path.join(PROJECT, "work")                 # tomba_frames.png: working material, not released
 
@@ -179,6 +180,8 @@ def mirror_key(k):
 
 WALK_EYE_BOTTOM = -32                       # the eye's bottom row in most walk frames (10, 15, 16, 18, 24)
 WALK_HEAD_SLACK = 1                         # px the head may still dip (v13; 2 left a 3 px bob)
+STONE_FRAME = 338                           # mouth open, arms and a leg thrown out (manifest 68)
+STONE_SHAKE = {13: (0,), 14: (0, 1, -1, 1)}   # px across, per step: what Simon's frames 11, 12, 13, 12 do
 TOMBA_ANIMS = {
     0: [(IDLE_FRAME, 44)],                              # wait (idle)
     1: [(k, n * WALK_SLOW) for k, n in WALK_CYCLE],     # walk
@@ -212,6 +215,11 @@ TOMBA_ANIMS = {
     10: [(283, 44)],                                    # damege: recoils, mouth open
     11: [(294, 31)],                                    # damage down (crouching): squats, yelling
     12: [(284, 31)],                                    # damage futtobi (knocked flying)
+    # Manifest 68 (user 2026-12-18: "Tomba needs an animation for being turned to stone. Use animation frame 338 but
+    # grayscale it"): Simon's anims 13 "stone" and 14 "stone yure" (the shake), his ticks. STONE_SHAKE moves the shake's
+    # steps; body_art gives both the grey palettes. v1-v67 showed Simon's statue (its parts are not on the body row).
+    13: [(STONE_FRAME, 16)],
+    14: [(STONE_FRAME, 4)] * 4,
     15: [(284, 8), (285, 8), (286, 8), (287, 8), (288, 8), (289, 120)],   # die: tumbles back, lands flat
     # attacks, Simon's whip timing (5 / 7 / 9 ticks); the whip parts stay
     16: [(153, 5), (140, 7), (148, 9)],                 # attack: fist back, jab, lunging punch
@@ -221,14 +229,24 @@ TOMBA_ANIMS = {
     # and slides him to the slope's foot, then plays this animation's records (ART.slide.kick).
     7: [(66, 4), (67, 23), (66, 4)],
     # v35 (user: "His dive kick should use animation frame 47 and the landing for it should be 43"): Simon's air kicks,
-    # anim 8 "kickuti" and 9 "kick naname" (the diagonal dive kick), one 31-tick step each; Simon's kick hitboxes stay.
+    # anim 8 "kickuti" and 9 "kick naname" (the diagonal dive kick), one 31-tick step each; their attack box: DIVE_ATTACK_AREA.
     # Which of the two the game plays for the dive kick is not checked, so both show 47.
     8: [(47, 31)],
     9: [(47, 31)],
 }
 SLIDE_ANIM = 7
+# Manifest 66 (user 2026-12-17, the slide kick: "I'd also like the hitbox for it expanded upwards a few pixels"): its
+# attack box reaches this many px further up, its lower edge stays: 21x10 -> 21x15. (The script's own slide downhill:
+# SLIDE.HIT_UP / HIT_HH in tomba_behaviour.lua.)
+SLIDE_ATTACK_UP = 5
+SLIDE_SIMON_ATTACK = (8, -10, 21, 10)       # x, y, w, h from the feet, y down (p_simon.opd, every step of anim 7)
 SLIDE_DOWNHILL_FRAME = 65                   # (the behaviour draws it: a pose record with Simon's slide hitboxes)
 DIVE_ANIMS = (8, 9)                         # the dive kick's animations (the behaviour tells a dive kick by them)
+# Manifest 58 (user 2026-12-16: "His divekick hitbox should be a bit bigger, maybe 2x"): the kicks' attack box (a body
+# frame's box 1; box 0 is the hurtbox and stays: NOTES tomba-hurtbox.md) gets this many times Simon's AREA, grown about
+# its centre: straight 10x22 -> 14x31, diagonal 15x15 -> 21x21 (Soma's diagonal kick is 22x22, Jonathan's 20x23).
+DIVE_ATTACK_AREA = 2.0
+DIVE_SIMON_ATTACK = {8: (-6, -14, 10, 22), 9: (7, -8, 15, 15)}   # x, y, w, h from the feet, y down (p_simon.opd)
 DIVE_LAND_FRAME = 43                        # the landing after a dive kick: Simon has no animation of its own for it,
                                             # so the behaviour draws it (a pose record with Simon's idle hitboxes)
 SLIDE_FRAMES = (65, 66, 67)                 # (dropped onto the floor row as FLOOR_POSES are)
@@ -242,7 +260,23 @@ SLIDE_FRAMES = (65, 66, 67)                 # (dropped onto the floor row as FLO
 # idle"): the behaviour draws them as pose records (ART.heavy) after a long fall. Their pants split green as the rest
 # (work/m48/preview_new.py; the reference sheet's pink pants were its palette).
 HEAVY_FRAMES = (134, 135)                   # squat, rising
-GROUND_FRAMES = (IDLE_FRAME, DIVE_LAND_FRAME, 283, 294, 289) + HEAVY_FRAMES
+# Manifest 59 (user 2026-12-16, TombaIdleAndLaugh.mp4: "The part where he's sitting and nodding on the ground is the idle
+# animation, it should use frames 269-277 ... Tomba laughing. It uses frames 190-191"): pose records the behaviour draws
+# (ART.rest, DIVE.rest). Of the bank's frames 276 and 277 are the pictures of 270 and 269, and 273 never shows in the
+# clip. 272 is the picture of 271 one px lower in the clip (work/v59/match_idle_laugh.py): nod_legs_still.
+# Manifest 60: 105 is what he does while up is held, before the laugh (user 2026-12-16).
+REST_FRAMES = (269, 270, 271, 274, 275, 190, 191, 105, 272)
+# Manifest 61 (user test 60: "his legs still move during the nodding transitions"): in the game's own pictures they do:
+# 272 lowers all of him 1 px, and 271's right knee is 1 px narrower than 274's and 275's (work/v61/dump_legs.py).
+# All four get 275's legs; only what is above them nods.
+NOD_FRAMES = (271, 272, 274, 275)
+NOD_LEGS_OF = 275
+NOD_LEGS_TOP = -8                           # his legs' top row, px from the floor line (-9 is the belt)
+# px to the right that line their feet up with the standing frame's and with each other (manifest 60, user: "his
+# whole body shifts position, line up the legs between frames"): tomba_bank.frame centres a picture on its upper
+# body, which moves as he nods. 274 and 275 have 271's legs, pixel for pixel, 1 px further right (so 0 here).
+REST_SHIFT = {269: 1, 270: 1, 271: 1, 272: 1, 190: 1, 191: 1, 105: 1}
+GROUND_FRAMES = (IDLE_FRAME, DIVE_LAND_FRAME, 283, 294, 289) + HEAVY_FRAMES + REST_FRAMES
 # The blackjack (stage 4; user spec 2026-12-07/08, .LLM_workspace/NOTES/tomba-moveset.md "Blackjack look").
 # His poses, A007 bank, facing right: charge loops (three frames), throw, catch, per stance and aim. The air uses the
 # standing poses. A crouched catch has no frames of its own: it holds the crouched throw (unconfirmed).
@@ -407,7 +441,7 @@ PIGBAG_BOXES = {
 }
 # v31 (user 2026-12-09): the Orange Evil Pig Bag, the same bag in CLUT01 row 55 (orange, gold tie: the blue one's row
 # 23 plus a block of 32; work/region_all_rows.py), rolls a boulder. The boulder is the boss page B302 in CLUT01 row 0
-# (v32: replaced by tomba_fx_art's generated rock; the page cut looked bad in game).
+# (v32: replaced by a generated rock; manifest 60: by the game's own 3D model, tomba_rock_model.py).
 PIGBAG_ORANGE_CLUT_ROW = 55
 # v33: the green bag's colours, the same bag in CLUT01 row 39 (work/bag_row_hues.py: rows 23 blue, 39 green, 55 orange)
 PIGBAG_GREEN_CLUT_ROW = 39
@@ -600,6 +634,22 @@ def parts_with_tail(rec):
     return boxes, parts
 
 
+def dive_attack_box(box):
+    """A dive kick's attack box (x, y, w, h) at DIVE_ATTACK_AREA times its area, same centre (to the pixel)."""
+    x, y, w, h = box
+    side = math.sqrt(DIVE_ATTACK_AREA)
+    new_w, new_h = round(w * side), round(h * side)
+    return x - (new_w - w) // 2, y - (new_h - h) // 2, new_w, new_h
+
+
+def slide_boxes(boxes):
+    """A slide record's boxes with the attack box (box 1) SLIDE_ATTACK_UP px taller at the top."""
+    if len(boxes) != 2 or boxes[1] != SLIDE_SIMON_ATTACK:
+        raise SystemExit("Simon's slide has boxes %s, not the known ones" % (boxes,))
+    x, y, w, h = boxes[1]
+    return [boxes[0], (x, y - SLIDE_ATTACK_UP, w, h + SLIDE_ATTACK_UP)]
+
+
 def frame_id(f):
     """(bank index, degrees) of a TOMBA_ANIMS frame (a bank index alone = not turned)."""
     return f if isinstance(f, tuple) else (f, 0)
@@ -613,7 +663,7 @@ def tomba_frames(tomba):
     used = sorted({frame_id(DEFAULT_FRAME), frame_id(PORTRAIT_FRAME)} |
                   {frame_id(f) for steps in TOMBA_ANIMS.values() for f, _d in steps} |
                   {frame_id(k) for k in pose_frames()} | {frame_id(SLIDE_DOWNHILL_FRAME), frame_id(DIVE_LAND_FRAME)} |
-                  {frame_id(k) for k in HEAVY_FRAMES})
+                  {frame_id(k) for k in HEAVY_FRAMES + REST_FRAMES})
     def bank_frame(k):                     # (a mirror_key: the bank frame mirrored)
         if k >= MIRROR_KEY_BASE:
             return tomba_bank.mirrored(tomba_bank.frame(bank, k - MIRROR_KEY_BASE))
@@ -636,12 +686,50 @@ def tomba_frames(tomba):
     for k in list(FLOOR_POSES) + list(SLIDE_FRAMES) + list(GROUND_FRAMES):
         tw, th, px, x, y = frames[(k, 0)]
         floor_drop_of[k] = floor_drop(frames[(k, 0)])
-        frames[(k, 0)] = (tw, th, px, x, y + floor_drop_of[k])
+        frames[(k, 0)] = (tw, th, px, x + REST_SHIFT.get(k, 0), y + floor_drop_of[k])
+    nod_legs_still(frames)
+    check_rest_legs(frames)
     frames[frame_id(HUD_KEY)] = upper_body(frames[frame_id(IDLE_FRAME)])
     clut = tomba_disc.TombaDisc(tomba).gam("/AREA00/CLUT01.GAM")
     body = [tomba_disc.ps1_colours(clut, r) for r in BODY_CLUT_ROWS]
     pants = [tomba_disc.ps1_colours(clut, r) for r in PANTS_CLUT_ROWS]
     return frames, body, pants
+
+
+def frame_dots(fr):
+    """{(x, y): pixel value} of a frame (tw, th, pixels, x, y), clear pixels left out."""
+    tw, _th, px, x, y = fr
+    return {(x + i % tw, y + i // tw): v for i, v in enumerate(px) if v}
+
+
+def nod_legs_still(frames):
+    """Manifest 61: gives every picture of the nod the same legs (NOD_LEGS_OF's). 272 is 271 with what is above the
+    legs 1 px lower (its belt row goes behind them)."""
+    legs = {at: v for at, v in frame_dots(frames[(NOD_LEGS_OF, 0)]).items() if at[1] >= NOD_LEGS_TOP}
+    above = {}
+    for k in NOD_FRAMES:
+        source, lower = (271, 1) if k == 272 else (k, 0)
+        above[k] = {(x, y + lower): v for (x, y), v in frame_dots(frames[(source, 0)]).items()
+                    if y + lower < NOD_LEGS_TOP}
+    for k in NOD_FRAMES:
+        dots = {**above[k], **legs}
+        left, top = min(x for x, _ in dots), min(y for _, y in dots)
+        tw, th = max(x for x, _ in dots) - left + 1, max(y for _, y in dots) - top + 1
+        # (the pixels keep the kind of sequence tomba_bank gives)
+        px = type(frames[(k, 0)][2])(dots.get((left + i % tw, top + i // tw), 0) for i in range(tw * th))
+        frames[(k, 0)] = (tw, th, px, left, top)
+
+
+def check_rest_legs(frames):
+    """The nod's pictures have the same legs, pixel for pixel, and their bodies still differ (manifest 61, user: his
+    legs moved during the nod)."""
+    legs, bodies = set(), set()
+    for k in NOD_FRAMES:
+        dots = frame_dots(frames[(k, 0)])
+        legs.add(frozenset(d for d in dots.items() if d[0][1] >= NOD_LEGS_TOP))
+        bodies.add(frozenset(d for d in dots.items() if d[0][1] < NOD_LEGS_TOP))
+    if len(legs) != 1 or len(bodies) != len(NOD_FRAMES):
+        raise SystemExit("idle legs: %d kinds of legs, %d bodies in the nod" % (len(legs), len(bodies)))
 
 
 def shrunk(fr, n):
@@ -823,9 +911,12 @@ def blackjack_art(tomba):
     pigbag_orange_colours = [0] + list(tomba_disc.ps1_colours(boss_clut, PIGBAG_ORANGE_CLUT_ROW))[1:16]
     pigbag_green_colours = [0] + list(tomba_disc.ps1_colours(boss_clut, PIGBAG_GREEN_CLUT_ROW))[1:16]
     pigbag_yellow_colours = [0] + list(tomba_disc.ps1_colours(boss_clut, PIGBAG_YELLOW_CLUT_ROW))[1:16]
-    # v32 (user test v31: the B302 page rock "looks disgusting"): the boulder, its chips and the hit / staff / dust
-    # effects are drawn by tomba_fx_art.py (a shaded low-poly rock like the boss clip's)
-    rock, rock_rgb = tomba_fx_art.rock_parts()
+    # manifest 60: the boulder, its chips and their crash dust come from the game's own 3D models and effect page
+    # (tomba_rock_model.py); v32: the hit and staff effects are drawn by tomba_fx_art.py
+    rock, rock_rgb = tomba_rock_model.rock_parts(disc_files.gam)
+    rock_dust, rock_dust_rgb = tomba_rock_model.dust_parts(disc_files.gam)
+    parts.update(rock_dust)
+    rock_dust_colours = [0] + [ps1_colour(c) for c in rock_dust_rgb[1:]]
     fx, fx_rgb = tomba_fx_art.fx_parts()
     parts.update(rock)
     parts.update(fx)
@@ -845,6 +936,7 @@ def blackjack_art(tomba):
     spore_colours = [0] + [ps1_colour(c) for c in SPORE_COLOURS[1:]]
     spore2_colours = [0] + [ps1_colour(c) for c in SPORE2_COLOURS[1:]]
     return parts, {"pigbag_orange": pigbag_orange_colours, "boulder": boulder_colours, "fx": fx_colours,
+                   "rock_dust": rock_dust_colours,
                    "pigbag_green": pigbag_green_colours, "meteor": meteor_colours,
                    "pigbag_yellow": pigbag_yellow_colours, "shell": shell_colours, "wheel": wheel_colours,
                    "dust": dust_colours,
@@ -992,7 +1084,17 @@ def layers(fr):
 # taken, so a new one goes last and the earlier ones keep their rows)
 PART_PALETTES = ("blackjack", "disc", "grapple", "grapple_disc", "sparkle", "flame", "boomerang", "boomerang_iron",
                  "pigbag", "spore", "spore2", "dust", "pigbag_orange", "boulder", "fx", "pigbag_green", "meteor",
-                 "pigbag_yellow", "shell", "grapplejack", "wheel")
+                 "pigbag_yellow", "shell", "grapplejack", "wheel", "rock_dust", "stone_body", "stone_pants")
+
+
+def greyed(colours):
+    """15-bit PS1 colours (5 bits each: red lowest) as greys of the same brightness (Rec. 601 weights). The flag bit
+    (0x8000) stays, and so does 0 (clear)."""
+    out = []
+    for c in colours:
+        level = round(0.299 * (c & 31) + 0.587 * (c >> 5 & 31) + 0.114 * (c >> 10 & 31))
+        out.append(c & 0x8000 | level << 10 | level << 5 | level)
+    return out
 
 
 def free_palette_rows(doc, rows_total, count, taken=()):
@@ -1031,6 +1133,8 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
     # the blackjack's, the disc's and the grapple's rows: a block of eight each, the same colours in all eight, because the game
     # may add the colour choice (0-7) to a part's row when hod.draw draws it too (unverified; the body parts do)
     bj_parts, part_colours = blackjack
+    # (manifest 68: the statue, one grey for every colour choice)
+    part_colours = dict(part_colours, stone_body=greyed(body_colours[0]), stone_pants=greyed(pants_colours[0]))
     rows_total = len(entries) // 16
     taken = list(range(pants_row, pants_row + COLOUR_CHOICES))
     row_of = {"body": SIMON_BODY_PALETTE, "pants": pants_row}
@@ -1089,6 +1193,15 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
             simon_frame, _d, tail = simon_steps[min(j, len(simon_steps) - 1)]
             rec = doc.frames[simon_frame]
             boxes, parts, _ = body_swapped(rec, part[frame_id(k)])   # (Simon's hitboxes and non-body parts stay)
+            if a in STONE_SHAKE:           # (his whole picture is the statue: none of it stays)
+                grey = {row_of["body"] << 8: row_of["stone_body"] << 8, pants_row << 8: row_of["stone_pants"] << 8}
+                parts = [(p[0] + STONE_SHAKE[a][j],) + tuple(p[1:7]) + (grey[p[7]],) for p in part[frame_id(k)]]
+            if a in DIVE_ANIMS:
+                if len(boxes) != 2 or boxes[1] != DIVE_SIMON_ATTACK[a]:
+                    raise SystemExit("Simon's kick (anim %d) has boxes %s, not the known ones" % (a, boxes))
+                boxes = [boxes[0], dive_attack_box(boxes[1])]
+            elif a == SLIDE_ANIM:
+                boxes = slide_boxes(boxes)
             frames_out.append(ss.frame_record(rec[:45], boxes, parts))
             steps.append((len(frames_out) - 1, delay, tail))
         anims[a] = ss.anim_record(anims[a][:39], steps)
@@ -1104,7 +1217,7 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
         records["pose"][k] = len(frames_out) - 1
     slide_rec = doc.frames[ss.anim_steps(doc.anims[SLIDE_ANIM])[0][0]]   # (Simon's own slide frame: doc.anims is
     boxes, parts, _ = body_swapped(slide_rec, part[frame_id(SLIDE_DOWNHILL_FRAME)])   # still his until the end)
-    frames_out.append(ss.frame_record(slide_rec[:45], boxes, parts))
+    frames_out.append(ss.frame_record(slide_rec[:45], slide_boxes(boxes), parts))
     records["slide"] = len(frames_out) - 1
     boxes, parts, _ = body_swapped(idle_rec, part[frame_id(DIVE_LAND_FRAME)])
     frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
@@ -1128,6 +1241,11 @@ def body_art(read, frames, body_colours, pants_colours, blackjack):
         boxes, parts, _ = body_swapped(idle_rec, raised)
         frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
         records["rope"][k], records["rope_lift"][k] = len(frames_out) - 1, lift
+    records["rest"] = {}
+    for k in REST_FRAMES:                  # (manifest 59: the idle and the laugh; last, as the rope's)
+        boxes, parts, _ = body_swapped(idle_rec, part[frame_id(k)])
+        frames_out.append(ss.frame_record(idle_rec[:45], boxes, parts))
+        records["rest"][k] = len(frames_out) - 1
     doc.frames, doc.anims = frames_out, anims
     files = {"p_body.opd": doc.to_bytes(), TOMBA_COL: ss.col_bytes(col_header, entries)}
     for i, px in enumerate(pages):
@@ -1200,12 +1318,15 @@ def lua_art(records, magnes=None):
                   PIGBAG_BOXES["pigbag_open"][3],
                   part["spore_blue"], part["spore_lilac"], part["spore_grey"],
                   part["spore_drop_blue"], part["spore_drop_lilac"], part["spore_drop_grey"], part["spore_flash"]))
-    out.append("  pigbag_orange = {closed = %d, open = %d, boulder = {%s}, boulder_size = %d, chips = {%s}},"
-               "   -- (boulder: tomba_fx_art.ROCK_FRAMES turns, counter-clockwise)"
-               % (part["pigbag_orange_closed"], part["pigbag_orange_open"],
-                  ", ".join(str(part["boulder_%d" % k]) for k in range(tomba_fx_art.ROCK_FRAMES)),
-                  tomba_fx_art.ROCK_SIZE,
-                  ", ".join(str(part["boulder_chip%d" % k]) for k in range(len(tomba_fx_art.CHIP_SIZES)))))
+    out.append("  pigbag_orange = {closed = %d, open = %d, boulder = {%d}, boulder_size = %d, boulder_draw = %.4f, "
+               "chips = {%s}, chip_draw = %.2f,"
+               % (part["pigbag_orange_closed"], part["pigbag_orange_open"], part["boulder_0"],
+                  tomba_rock_model.ROCK_SIZE, tomba_rock_model.ROCK_SIZE / tomba_rock_model.ROCK_ART,
+                  ", ".join(str(part["boulder_chip%d" % k]) for k in range(len(tomba_rock_model.CHIP_VIEWS))),
+                  tomba_rock_model.CHIP_DRAW))
+    out.append("    flash = %d, burst = %d, specks = %d},   -- (tomba_rock_model: the game's 3D rock, drawn finer than it"
+               " shows: x boulder_draw / chip_draw; its crash dust)"
+               % (part["rock_flash"], part["rock_burst"], part["rock_specks"]))
     out.append("  pigbag_green = {closed = %d, open = %d, rock = {%s}, rock_size = %d, flame = {%s}, chunks = {%s}},"
                "   -- (tomba_fx_art.meteor_parts: rock turns, flame flicker, red-hot chunks)"
                % (part["pigbag_green_closed"], part["pigbag_green_open"],
@@ -1251,6 +1372,8 @@ def lua_art(records, magnes=None):
     out.append("  ground_frames = %s," % frames_of(CHARGE_GROUND_ANIMS))
     out.append("  heavy = {squat = %d, rise = %d},   -- (manifest 49: the heavy landing, frames %d / %d)"
                % (records["heavy"][0], records["heavy"][1], HEAVY_FRAMES[0], HEAVY_FRAMES[1]))
+    out.append("  rest = {%s},   -- (manifest 59: the idle and the laugh, by bank frame)"
+               % ", ".join("[%d] = %d" % kv for kv in sorted(records["rest"].items())))
     out.append("  air_frames = %s," % frames_of(CHARGE_AIR_ANIMS))
     out.append(magnes_points.lua(magnes or {}))
     out.append("}")
@@ -1418,6 +1541,13 @@ WEAPON_ATK_AT, WEAPON_ATK_LEN = 0x20, 4
 ITEM_FILL_KEEP_ATK = [[0x0C, 4, 0], [0x12, WEAPON_ATK_AT - 0x12, 0], [WEAPON_ATK_AT + WEAPON_ATK_LEN,
                       0x12 + 0x18 - (WEAPON_ATK_AT + WEAPON_ATK_LEN), 0], [0x44, 0x10, 0], [0x54, 0x40, 0xFF]]
 
+# v67: the rows' weapon kind is "thrown" (12), not the whip's 17 they are copied from. Boss Astarte measures a player's
+# weapon by its swing sprite with no null check (sub_8225F0A8), and these rows have no sprite, so the game crashed
+# (NOTES/crash-astarte-charm.md). For kind 12 that function takes the game's own default reach before it looks for a
+# sprite. Kind = u32 at table-row 0x08 (getter sub_8246C700: record +4); the low half is enough. The item scripts don't
+# read it; the game's other uses found are shield tests (14) and the menus' weapon type.
+WEAPON_KIND_AT, KIND_WHIP, KIND_THROWN = 0x0A, 17, 12
+
 # v27: sold in the shop from the start so a new player can get them (user, v26 test). HoD Tools item_slots "shop"
 # (0.6.0+, docs/HODMOD_REFERENCE_FOR_AI.md): the game sells an item back for a quarter of the price. Prices follow the
 # kinds' order (wood < stone < iron); the grapple sits between wood and stone.
@@ -1431,7 +1561,7 @@ def shop(name):
 
 def tomba_items(t):
     """The item_slots weapons (TOMBA_ITEMS): each a copy of the host template's weapon row as a utility row (no stats
-    or sprites, but the whip's attack kept: ITEM_FILL_KEEP_ATK), its mask cleared so only the seats named in
+    or sprites, but the whip's attack kept: ITEM_FILL_KEEP_ATK), its kind "thrown" (WEAPON_KIND_AT), its mask cleared so only the seats named in
     "characters" (his) may use it, sold in the shop (SHOP_PRICES). The script's X/Y actions come from the item."""
     from charhost import template as T
     w = T.equipment(t)["weapon"]
@@ -1439,7 +1569,8 @@ def tomba_items(t):
     return [{"uuid": str(uuid.uuid5(uuid.UUID(MOD_UUID), "item/weapon/tomba-" + name)), "id": "tomba-" + name,
              "kind": "weapon", "tested_index": ITEM_TESTED_FIRST + k,
              "from": w["from"], "from_sha256": w["sha256"], "row": w["row"],
-             "check": [[mask_at, "u32", w["mask"]]], "fill": ITEM_FILL_KEEP_ATK, "set": [[mask_at, "u32", 0]],
+             "check": [[mask_at, "u32", w["mask"]], [WEAPON_KIND_AT, "u16", KIND_WHIP]], "fill": ITEM_FILL_KEEP_ATK,
+             "set": [[mask_at, "u32", 0], [WEAPON_KIND_AT, "u16", KIND_THROWN]],
              "characters": [{"character": CHAR_UUID}], "shop": shop(name), "text": {"en": [title, desc]}}
             for k, (name, title, desc) in enumerate(TOMBA_ITEMS)]
 
@@ -1511,7 +1642,10 @@ def manifest(read, exe_sha256, files, menu_art=False):
                                         PIGBAG_YELLOW_ITEM[0]: {"item": pigbag_yellow["uuid"]},
                                         RB_SOUL_ITEM[0]: {"item": rb_soul["uuid"]}}),
                        "characters": {"tomba": {"character": CHAR_UUID, "host": "simon", "scripts": ["tomba"]}}},
-         "overlays": equipment.bits_overlays(t, CHAR_UUID, SEAT, read) + [pigbag_icon_overlay(read, files)]}
+         # manifest 68 (user 2026-12-18: "maybe it's time to remove his ability to use simons subweapons by default"):
+         # not Simon's subweapon rows (the base five and the DLC five, his two sets); the guard sets stay his
+         "overlays": [o for o in equipment.bits_overlays(t, CHAR_UUID, SEAT, read)
+                      if "subweaponset" not in o["id"]] + [pigbag_icon_overlay(read, files)]}
     return m
 
 

@@ -24,7 +24,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 RELEASE = os.path.join(ROOT, "_Releases", "TombaBuilder_v%s" % VERSION)
 BUILDER = os.path.join(RELEASE, "builder")
 KIT = os.path.join(HERE, "..", "builder_release")              # the .bat and README sources
@@ -34,7 +34,8 @@ PRIVATE_DIRS = [os.path.join(HERE, "..", "references"), os.path.join(HERE, "..",
 
 # The modules a handout build imports from TombaMod/tools (listed by an audit-hook run of tomba_handout, 2026-12-11)
 OUR_MODULES = ["tomba_handout.py", "make_tomba_mod.py", "magnes_points.py", "dump_tomba_refs.py", "tomba_bank.py",
-               "tomba_disc.py", "tomba_fx_art.py", "tomba_model.py", "tomba_sounds.py"]
+               "tomba_disc.py", "tomba_fx_art.py", "tomba_model.py", "tomba_rock_model.py",
+               "tomba_sounds.py"]
 OUR_DATA = ["tomba_behaviour.lua", "tomba_disc_fingerprint.json"]
 # HoD Tools paths (relative to the clone) the build loads: hodlib whole (its own data files included), the character
 # host and its templates, make_hodmods.py, and the sound-heap mod make_tomba_mod reads
@@ -47,7 +48,10 @@ OUR_EXTENSIONS = (".py", ".lua", ".json", ".md", ".bat", ".txt")
 SHELL_VIDEO_DIR = os.path.join(HERE, "..", "references", "sprites", "video")
 RECORDED_SHELLS = ["yellow_shell_%d.png" % k for k in range(4)]     # (tomba_fx_art.SHELL_FRAMES)
 RECORDED_FILE_LIMIT = 64 * 1024         # (the poses are ~2 KB, the wall-hit cut ~8 KB)
-OUR_FILE_LIMIT = 300 * 1024             # (the largest, tomba_behaviour.lua, is ~200 KB of hand-written script)
+OUR_FILE_LIMIT = 300 * 1024
+# tomba_behaviour.lua alone may be larger (306 KB on 2026-12-19, a third of it comments). In exchange none of its lines may
+# be long: the limit is there to catch game data pasted into a source file, and that comes as long lines (longest now 167).
+BIG_SCRIPT, BIG_SCRIPT_LIMIT, BIG_SCRIPT_LINE = "tomba_behaviour.lua", 400 * 1024, 200
 SKIP_NAMES = ("__pycache__",)
 
 
@@ -134,8 +138,10 @@ def check_assets():
                 problems.append("%s differs from HoD Tools" % rel)
         elif not p.lower().endswith(OUR_EXTENSIONS):
             problems.append("%s is not source or text" % rel)
-        elif os.path.getsize(p) > OUR_FILE_LIMIT:
+        elif os.path.getsize(p) > (BIG_SCRIPT_LIMIT if os.path.basename(p) == BIG_SCRIPT else OUR_FILE_LIMIT):
             problems.append("%s is larger than any source file should be" % rel)
+        elif os.path.basename(p) == BIG_SCRIPT and max(map(len, open(p, "rb").read().splitlines())) > BIG_SCRIPT_LINE:
+            problems.append("%s has a line over %d bytes: data in the script?" % (rel, BIG_SCRIPT_LINE))
     # nothing may equal a private input or a disc file the mod is made from (sizes first: references holds WAVs)
     private_by_size = {}
     for d in PRIVATE_DIRS:

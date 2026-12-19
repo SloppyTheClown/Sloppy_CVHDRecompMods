@@ -21,8 +21,9 @@ if (-not $GameExe) { $GameExe = Join-Path (Split-Path (Split-Path $PSScriptRoot)
 $LoaderUrl = 'http://127.0.0.1:8780'          # the loader's default --port
 $Headers = @{ 'X-HoD-Loader' = '1' }
 
+# (90 s: on a busy Z: drive the loader took 22-42 s to answer, 2026-12-17; with 20 s no try ever succeeded)
 function Get-LoaderState {
-    try { Invoke-RestMethod -Uri "$LoaderUrl/api/state" -Headers $Headers -TimeoutSec 20 } catch { $null }
+    try { Invoke-RestMethod -Uri "$LoaderUrl/api/state" -Headers $Headers -TimeoutSec 90 } catch { $null }
 }
 
 if (-not (Test-Path -LiteralPath $Mod)) { Write-Host "Mod file not found: $Mod" -ForegroundColor Red; exit 1 }

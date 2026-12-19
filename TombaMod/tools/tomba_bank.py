@@ -41,6 +41,7 @@ HAIR_REACH = 3                      # px: hair pieces split by a skin line still
 # Scraps: a piece not joined to the body (8-connected), touching the entry's border, smaller than SCRAP_SHARE of
 # the body; or any loose piece under SPECK_SIZE pixels.
 SCRAP_SHARE = 0.25
+WRAP_COLUMNS = 4           # a wrapped piece is narrower than this (unwrapped; the widest seen is 3)
 SPECK_SIZE = 6
 
 
@@ -127,6 +128,30 @@ def components(w, h, cells):
                         todo.append(j)
         groups.append(group)
     return groups
+
+
+def unwrapped(w, h, px):
+    """(w, px) with the columns a too narrow entry stores wrapped round to its left edge put back at its right one
+    (manifest 60). Some pictures are 1-3 px wider than their entry: the idle's nod (273-275) and the laugh (190, 191)
+    lost the side of a leg and an elbow, because clean() took those columns for a neighbour's scraps. 274 row 38 ends
+    ..778887 and starts ba; 271, the same legs in a wider entry, has ..7788873a there in its row 30. A piece goes back
+    only when, set there, it touches the body."""
+    groups = sorted(components(w, h, {i for i, v in enumerate(px) if v}), key=len, reverse=True)
+    if len(groups) < 2:
+        return w, px
+    body_right = {i // w for i in groups[0] if i % w == w - 1}
+    back = [g for g in groups[1:]
+            if len(g) < len(groups[0]) * SCRAP_SHARE and max(i % w for i in g) < WRAP_COLUMNS
+            and any(i % w == 0 and {i // w - 1, i // w, i // w + 1} & body_right for i in g)]
+    if not back:
+        return w, px
+    wide = w + WRAP_COLUMNS
+    out = [0] * (wide * h)
+    moved = set().union(*back)
+    for i, v in enumerate(px):
+        if v:
+            out[i // w * wide + i % w + (w if i in moved else 0)] = v
+    return wide, out
 
 
 def clean(w, h, px):
@@ -251,10 +276,15 @@ def frame(bank, index):
     if index in ENTRY_ROW_CUTS:
         a, b = ENTRY_ROW_CUTS[index]
         px = [0] * (w * (b - a)) + list(px[:a * w]) + list(px[b * w:])
-    px = split_pants(w, h, clean(w, h, px), SPLIT_HINTS.get(index))
-    x0, y0, tw, th, tpx = trimmed(w, h, px)
-    cols = [i % w for i, v in enumerate(px) if v and i // w < y0 + th * TORSO_SHARE]
+    # (the origin is found without the columns unwrapped() puts back: the frames keep the one they were tuned with)
+    kept = clean(w, h, px)
+    _x, y0, _tw, th, _tpx = trimmed(w, h, kept)
+    cols = [i % w for i, v in enumerate(kept) if v and i // w < y0 + th * TORSO_SHARE]
     ax = round(sum(cols) / len(cols))
+    narrow = w
+    w, px = unwrapped(w, h, px)
+    px = split_pants(w, h, clean(w, h, px), SPLIT_HINTS.get(index) if w == narrow else None)
+    x0, y0, tw, th, tpx = trimmed(w, h, px)
     return tw, th, tpx, x0 - ax, y0 - h
 
 

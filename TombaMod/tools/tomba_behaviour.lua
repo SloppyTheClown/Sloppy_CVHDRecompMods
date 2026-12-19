@@ -412,13 +412,23 @@ local PIG = {
   -- (PIG.next_key; 0 is the blackjack's, 1-3 the boomerangs'; keys over 3 need HoD Tools after 0.7.3).
   KEY_FIRST = 8,
   KEY_LAST = 127,         -- (hod.strike's top key)
+  -- manifest 68 (user 2026-12-18: the blue bag "levels kind of quickly, base its mastery gain on another
+  -- subweapon/spell that shoots a similar amount of projectiles"): one cast earns at most one point for each spore the
+  -- game's Poison Spores would fire at that level (0x824BEA84, NOTES/skill-levels.md).
+  -- manifest 69 (user 2026-12-19: "keep the lowered mastery gain for Lv1-4 ... leave it as it was at 5-9 including
+  -- extra mastery for the wheel ... the latter half of the levels are a bit of a slog"): only Lv1-4 have the cap, 4.
+  -- From Lv5 on every hit pays, as in v24-v67: each spore, each enemy it meets and all the Lv9 wheel's hits.
+  MASTERY_A_CAST = {[0] = 4, 4, 4, 4},   -- (by PIG.level: 0 = Lv1; a level not here has no cap)
+  -- manifest 70: the yellow shells and the green rock (PIG.pierce), the boomerangs' RANG_RETRY / RANG_REPEAT
+  PIERCE_RETRY = 0.12,    -- s: a strike the game has not confirmed by now is made again (it lives 0.1)
+  PIERCE_REPEAT = 0.15,   -- s: just over a strike's life: one hit per strike
   REPEAT = 0.1,           -- a spore's repeat window (it bursts on its first hit anyway)
   LOG_LINES = 60,          -- capped log per stage
   -- the Orange Evil Pig Bag (v31, user 2026-12-09: "it should spawn a boulder that rolls forward until it hits a
   -- wall"): the same bag in orange (ART.pigbag_orange: Tomba!'s AREA14 boss page, CLUT row 55); once open it lets out
   -- one boulder that rolls along the floor, down slopes and off ledges, hits every enemy it passes, turns back off
-  -- walls and breaks (v32, v41: BOUNCES0 / BOULDER_LIFE0 below). v32 look: generated rock frames (tomba_fx_art.py rock_parts,
-  -- 60 px, 16 turns with fixed light; the v31 cut of the boss page looked bad to the user). Speeds are first guesses
+  -- walls and breaks (v32, v41: BOUNCES0 / BOULDER_LIFE0 below). Its look (manifest 60): the
+  -- game's own 3D rock, rendered (tools/tomba_rock_model.py), one picture that spins as in the game. Speeds are first guesses
   -- (unverified: tune by eye); HoD's own rolling boulders were not measured.
   ROLL_AT = 0.45,         -- s after the cast the boulder leaves the mouth (the blue bag's first shot)
   ROLL_SPEED = 190,       -- art px/s along the floor
@@ -454,6 +464,81 @@ local PIG = {
   BOULDER_REPEAT = 0.4,   -- s before it can hit the same enemy again (it rolls on through them)
   ORANGE_POWER = 0.9,     -- v44 (user test v43: "The orange bag should probably do like 10% less damage"): the
                           -- boulder's power is the row's times this (v31-v43 x1, POWER_FACTOR)
+  -- manifest 59 (user 2026-12-16: "I'd like the boulder to get launched directly upwards and bounce in place. If its
+  -- timer runs out, it should break on the next bounce. The bounce should spawn the small rock particles each time. It
+  -- should be dive-kickable so we can bounce on it ourselves. And if we attack it, it should gain momentum based on
+  -- which direction we hit it in"): the orange rock bounces (PIG.bounder_step); the blue wheel still rolls
+  -- (PIG.boulder_step). The rolling rock's files: backups/orange_boulder_rolling_v58. Its life (BOULDER_LIFE0), size,
+  -- power and repeat are the rolling rock's; the wall limit is gone (only the timer ends it). All speeds in art px/s,
+  -- first guesses to tune by eye. Heights: speed^2 / (2 x BOULDER_GRAVITY).
+  LAUNCH_SPEED = 480,     -- up out of the bag's mouth: 128 px (8 cells)
+  -- manifest 64 (user test 63: "it should come out at a very minimal forward angle, maybe like 10 degrees"): how far
+  -- its launch leans forward from straight up (83 px/s across, 124 px high)
+  LAUNCH_TILT = math.rad(10),
+  BOUNCE_SPEED = 400,     -- up off the floor at each bounce: 89 px, 0.9 s in the air
+  REBOUND = 0.75,         -- ... or this much of the speed it came down with when that is more (knocked down hard)
+  RISE_MAX = 620,         -- it never goes up faster than this (214 px)
+  THUD = "SE_EN_FRANKEN_CHAKUTI",  -- its sound at the floor, walls and ceilings: HoD's Frankenstein landing, in SE_Presets.xsb,
+                          -- which the game always has loaded (manifest 63, the user's pick; before, TOMBA_LAND)
+  BOUNCE_KEEP = 0.85,     -- how much of its speed across each floor bounce leaves it, ...
+  DRIFT_MIN = 15,         -- ... below this it bounces in place again
+  BOUNDER_SPIN = 1.5,     -- rad/s it turns in the air at least, so it does not hang there like a picture
+  CEILING_KEEP = 0.3,     -- how much of its speed it leaves a ceiling with, downwards
+  -- manifest 64 (user test 63: "none of our SFX or effects or anything play when it hits a ceiling"): the floor's
+  -- sound, chips, dust and freeze. px/s: slower than this it only brushes the ceiling at the top of its way (a guess)
+  CEILING_SOFT = 60,
+  -- manifest 60 (user test 59: "It feels too light, make it sort of freeze for a frame or two every time it hits the
+  -- ground so it feels like it has an impact. Do the same when we hit it"): s it hangs still, then goes on with the
+  -- speed it had. Manifest 61 (user test 60: the 2 ticks did "not feel heavy enough at all ...
+  -- Maybe it needs to be longer with a little bit of rumble/shake to it"): longer, and its picture shakes meanwhile
+  -- Manifest 62 (user test 61: "Reduce the freeze to maybe 75% during ground/wall hits", "Maybe a tiny bit more shake
+  -- and freeze on hit", "Pause the rocks timer during the freeze"): 7 -> 5 ticks at the floor and now the walls too,
+  -- 9 -> 11 at a hit, and its life waits while it hangs
+  FREEZE_FLOOR = 5 / 60,
+  FREEZE_HIT = 11 / 60,
+  SHAKE_HIT = 4,          -- SHAKE at a hit
+  SHAKE = 3,              -- art px its picture jumps to either side, a side a tick, dying down to 0 as the freeze ends
+                          -- (across at the floor, up and down at a wall, along the blow at a hit; by eye, the rock is 48 px)
+  ROCK_CHIP_LIFE = 1.3,   -- s the broken rock's chips fly (the clip: up, over and down in about 1.5 s)
+  -- its crash dust (the clip, 60 fps): a spiky flash, then a ball of puffs, then flying specks: {picture's name in
+  -- ART.pigbag_orange, s it is over by, its size when it starts and ends (times the rock's own scale)}
+  DUST_STEPS = {{"flash", 0.08, 1.2, 1.5}, {"burst", 0.24, 1.2, 1.6}, {"specks", 0.5, 1.4, 1.9}},
+  DUST_BOUNCE = 0.7,      -- size of the dust at a bounce or a hit (1 at the break)
+  -- manifest 62 (user test 61: "a tiny bit of randomness to where they appear when hitting the ground"): how far each
+  -- of the floor's three clouds may be off its place, times the rock's radius, and how much later it may come (s)
+  DUST_STRAY_X = 0.2,
+  DUST_STRAY_Y = 0.1,
+  DUST_STRAY_TIME = 0.04,
+  DUST_BREAK = 8,         -- clouds at the break ...
+  DUST_BREAK_TIME = 0.7,  -- ... one after another over this many s, as in the clip
+  OVERTIME = 4,           -- s past its life with no bounce (fell into a pit): it breaks where it is
+  KNOCK_X = 220,          -- speed a hit adds, across ...
+  KNOCK_UP = 480,         -- ... up ...
+  KNOCK_DOWN = 450,       -- ... and down (a diagonal hit adds its share of both)
+  KNOCK_FULL = 1.5,       -- times this from a fully charged weapon
+  DRIFT_MAX = 400,        -- its top speed across
+  -- manifest 62 (user test 61: "Boulder should build a bit of momentum with each hit ... it never reached any higher
+  -- heights after hitting the ground. Not much mind you"): each hit adds this to every later floor bounce of that rock
+  -- (times its strength), up to LIFT_MAX: 89 px, then 103, 118, 133, at most 150
+  LIFT_HIT = 30,
+  LIFT_MAX = 120,
+  KNOCK_AGAIN = 0.4,      -- s before the same slide, kick or grapple can hit it again (a flail or boomerang: once a throw)
+  -- the dive kick (state 22; HoD Tools CHARLOTTE_DIVE_KICK.md, read from Soma's code, unverified on Simon): on a hit the
+  -- game sets vy -300 and goes to the jump state, whose enter keeps that speed when it comes from 22, turns gravity
+  -- back on and gives the double jump back. The script does the same two writes. If the game does not carry him up
+  -- (PIG.kick_watch), the script's own flight (flight_step) does.
+  STATE_KICK = 22,
+  KICK_BOUNCE = 420,      -- px/s up (the flight's double jump, AIR_JUMP_SPEED; the game's own kick bounce is 300)
+  KICK_HW = 12,           -- half size of his feet's box against the rock (the kick's own attack boxes: 14 x 31 and
+  KICK_HH = 12,           -- 21 x 21), ...
+  KICK_AHEAD = 12,        -- ... the diagonal kick's is this far ahead of his feet
+  KICK_BRAKE = 0.5,       -- manifest 64 (user test 63: "dive kicking it straight down should reduce the boulders forward
+                          -- momentum"): how much of its speed across a straight kick leaves it (the diagonal one pushes)
+  KICK_DRIFT = 60,        -- px/s across from which the kick is the diagonal one (the game: 0 or 260)
+  KICK_CHECK1 = 4,        -- ticks after the bounce he must have risen KICK_RISE px, ...
+  KICK_RISE = 8,          -- (420 px/s x 4/60 = 28 px when it works)
+  KICK_CHECK2 = 15,       -- ... and by this tick gravity must have slowed him by KICK_SLOWED px/s since CHECK1
+  KICK_SLOWED = 40,       -- (a velocity write in the air may leave his gravity off: v14)
   WHEEL_OF_BOULDER = 1 / 3, -- v48 (user test v47: "Double the spore wheel damage, it feels too weak now"): 2 x
                           -- v47's 1/6. v47 (user test v45: "make the spore wheel do about 1/6th the boulders damage.
                           -- Otherwise the move is just boulder but better"): the Lv9 blue wheel hits with the orange
@@ -614,10 +699,12 @@ local SLIDE = {
   SCAN_DOWN = 24,
   WALL_AHEAD = 7,         -- px in front of his middle a wall stops him (his box is about 12 wide: BOX_PROBES)
   WALL_PROBES = {-10, -30}, -- px above his feet the wall check looks
+  -- Manifest 66 (user test 65: "I'd also like the hitbox for it expanded upwards a few pixels"): 25 px up from his
+  -- feet, 20 before. The game's own slide: SLIDE_ATTACK_UP in make_tomba_mod.py
   HIT_AHEAD = 12,         -- the kick's hit box while the script slides him: its middle this far ahead, 10 px up ...
-  HIT_UP = 10,
+  HIT_UP = 12.5,
   HIT_HW = 14,            -- ... and this half size (a guess near Simon's slide box)
-  HIT_HH = 10,
+  HIT_HH = 12.5,
   HIT_REPEAT = 0.3,       -- s before it hits the same enemy again
   DUST_EVERY = 0.06,      -- s between puffs while he slides
   DUST_MAX = 12,          -- puffs at once
@@ -745,7 +832,11 @@ hod.on("input", function(p, held, pressed, released)
   local s = state(p)
   local g = s.grapple
   s.held, g.held = held, held
-  local alive = hod.get(p, "alive") ~= false
+  -- manifest 68 (user 2026-12-18: the skeleton "does the throw animation but never creates a bone projectile"): the
+  -- bone is the game's own attack on X / Y, which v1-v67 took away from it here. A skeleton has none of our weapons.
+  local form = NET.form(p)
+  if form == "skeleton" then return {buttons = held, pressed = pressed, released = released} end
+  local alive = hod.get(p, "alive") ~= false and not form     -- (stone: no weapon starts either)
   local in_x, in_y = EQUIP.weapon(p, 0), EQUIP.weapon(p, 1)
   -- the grapple's button this tick: RB always (v31), or X / Y when the equip menu put the grapple there
   local grapple_button = (bit(pressed, WEAPON_BUTTON) and WEAPON_BUTTON)
@@ -847,6 +938,7 @@ local MAX_MAP = 32             -- HoD Tools' limit (bh_rules.h kMaxBodyMap)
 -- pose changes or the game shows a frame the map does not hold (v31 also rebuilt on every grounded flip and frame
 -- step, each rebuild a chance to show the game's frame for a tick).
 local function set_body(p, s, want, in_air, first)
+  if want and NET.form(p) then want = nil end    -- (manifest 68: a skeleton's or statue's picture is the game's)
   if p.is_local ~= true and NET.draw_body(p, s, want) then return end   -- (v48: a copy on or just off the rope)
   local v = hod.vars(p)
   if p.is_local ~= true and v.body_want == "hidden" then                 -- (v51 log: the game's body is back)
@@ -2577,7 +2669,10 @@ end
     -- that enemy, so the boomerangs never met a candle. Where the boomerang meets no enemy box this tick it also
     -- strikes the place, untargeted, for a candle to find (HITFX.candle_strike; manifest 45: 2 s window, 44's 3 s
     -- made hod.strike raise and no boomerang was thrown)
-    if #boxes == 0 then HITFX.candle_strike(p, r, x, y, half, half, power, RANG_ELEMENTS[r.kind]) end
+    -- manifest 71: also over a guard with no open box, for the game's guard reaction (an aimed strike makes none)
+    local open = false
+    for _, box in ipairs(boxes) do open = open or not box.guard end
+    if not open then HITFX.candle_strike(p, r, x, y, half, half, power, RANG_ELEMENTS[r.kind]) end
     for _, box in ipairs(boxes) do
       local e = box.enemy
       if e and not box.guard and not r.seen[e] and (r.tried[e] or -1) <= r.life then
@@ -2695,9 +2790,12 @@ end)()
 --   CANCEL 5: bits 0-2 the weapon (a charge that ended with no throw)
 --   POSE 7 (manifest 57): bits 0-5 as CHARGE: he crouched, stood up or aimed another way while charging (older builds
 --     ignore kind 7)
+--   LAUGH 0 (manifest 59): payload 1: he laughs (older builds ignore kind 0)
+--     bit 1 set (manifest 65): the sender, of any character, hit the orange rock nearest to him: bit 2 a slide (else a
+--     dive kick), bits 3-4 the way + 1 (0 left, 1 straight down, 2 right). 59-64 laugh at it: same build on all machines
 NET = {
   NAME = "tw",
-  CHARGE = 1, THROW = 2, HOOK = 3, LET_GO = 4, CANCEL = 5, QUICK = 6, POSE = 7,
+  CHARGE = 1, THROW = 2, HOOK = 3, LET_GO = 4, CANCEL = 5, QUICK = 6, POSE = 7, LAUGH = 0,
   WEAPONS = {[0] = "blackjack", "wood", "stone", "iron", "grapple"},
   CODE = {blackjack = 0, wood = 1, stone = 2, iron = 3, grapple = 4},
   AIMS = {[0] = "forward", "diagonal", "up"},
@@ -2885,6 +2983,13 @@ function NET.track_grapple(n, g)
   if hung_was and not hung_now or stood then NET.push(n, NET.LET_GO, g.jumped and 1 or 0) end
 end
 
+-- a message went out (PIG.sync_send leaves room for the weapons' own)
+function NET.sent(n)
+  n.sent = n.sent or {}
+  n.sent[#n.sent + 1] = n.tick
+  if #n.sent > 8 then table.remove(n.sent, 1) end
+end
+
 -- after his own update: queue what changed, send the oldest waiting message (hod.net.send refuses past 4 a second)
 function NET.watch(p, s)
   if not (hod.net and hod.net.send) then return end
@@ -2893,6 +2998,10 @@ function NET.watch(p, s)
   n.tick = n.tick + 1
   NET.track(n, "w", s, NET.CODE[s.weapon] or 0)
   NET.track_grapple(n, s.grapple)
+  if s.rest and s.rest.send then
+    s.rest.send = nil
+    NET.push(n, NET.LAUGH, 1)
+  end
   local q = n.queue
   while q[1] and n.tick - q[1].tick > NET.QUEUE_TICKS do table.remove(q, 1) end
   local m = q[1]
@@ -2900,6 +3009,7 @@ function NET.watch(p, s)
   local ok, sent = pcall(hod.net.send, p, NET.NAME, (m.kind << 13) | m.payload)
   if ok and sent then
     table.remove(q, 1)
+    NET.sent(n)
     NET.log(p, "sent kind %d payload %d (%d waiting)", m.kind, m.payload, #q)
   elseif not ok and not n.error_logged then
     n.error_logged = true
@@ -2919,10 +3029,19 @@ function NET.start(w, name)
   w.held = w.button                                   -- (charge_step: the button is down until THROW)
 end
 
+function NET.rock_bits(slide, way)
+  return 2 | (slide and 4 or 0) | (way + 1) << 3
+end
+
 function NET.receive(sender, value)
   if not sender or sender.is_local == true then return end   -- (his own message comes back to his machine too)
   if math.type(value) ~= "integer" or value < 0 or value > 0xFFFF then return end
   local kind, bits = value >> 13, value & 0x1FFF
+  if kind == NET.LAUGH and bits & 2 ~= 0 then
+    local way = ((bits >> 3) & 3) - 1
+    if way <= 1 then PIG.told(sender, bits & 4 ~= 0, way) end
+    return
+  end
   local s = state(sender)
   NET.log(sender, "got kind %d payload %d", kind, bits)
   if kind == NET.HOOK then
@@ -2932,6 +3051,10 @@ function NET.receive(sender, value)
     return
   elseif kind == NET.LET_GO then
     s.grapple.net_let_go = {jump = bits & 1 ~= 0}
+    return
+  elseif kind == NET.LAUGH then
+    s.rest = s.rest or {t = 0, up = 0}
+    s.rest.start = true
     return
   end
   local name = NET.WEAPONS[bits & 7]
@@ -3395,8 +3518,56 @@ end
 function PIG.chip(b, x, y, art, scale, sx, away)
   local vx = (hod.rand() * 2 - 1) * PIG.CHIP_SPEED * sx + away * 60 * sx
   local vy = -PIG.CHIP_UP * (0.5 + 0.5 * hod.rand()) * sx
+  if not b.chips then scale = scale * ART.pigbag_orange.chip_draw end   -- (the rock's chips are drawn finer)
   b.bits[#b.bits + 1] = {x = x, y = y, vx = vx, vy = vy, art = art, scale = scale, age = 0,
+                         life = b.bounder and b.ending and PIG.ROCK_CHIP_LIFE or PIG.CHIP_LIFE,
                          spin = (hod.rand() * 2 - 1) * 12, angle = 0}
+end
+
+-- manifest 60: the orange rock's crash dust (PIG.DUST_STEPS): one cloud, after a delay
+function PIG.dust(b, x, y, size, delay)
+  b.dust = b.dust or {}
+  b.dust[#b.dust + 1] = {x = x, y = y, size = size * (0.85 + 0.3 * hod.rand()), age = -(delay or 0),
+                         angle = hod.rand() * 2 * math.pi}
+end
+
+-- manifest 61: the rock stops dead for `time` s and shakes `far` art px along (dx, dy), a direction of length 1
+function PIG.freeze(b, time, far, dx, dy)
+  b.freeze, b.freeze_all, b.shake_x, b.shake_y = time, time, dx * far, dy * far
+end
+
+-- how far its picture is off its place this tick (only the picture: its hits and knocks use b.x, b.y)
+function PIG.shake(b, sx)
+  local left = b.freeze or 0
+  if left <= 0.001 or b.ending then return 0, 0 end
+  local side = math.floor(left * 60 + 0.5) % 2 == 0 and -1 or 1
+  local far = side * sx * left / b.freeze_all
+  return far * b.shake_x, far * b.shake_y
+end
+
+function PIG.dust_step(b, dt)
+  local keep, over = {}, PIG.DUST_STEPS[#PIG.DUST_STEPS][2]
+  for _, d in ipairs(b.dust or {}) do
+    d.age = d.age + dt
+    if d.age < over then keep[#keep + 1] = d end
+  end
+  b.dust = keep
+end
+
+function PIG.dust_draw(p, b, scale)
+  for _, d in ipairs(b.dust or {}) do
+    local from = 0
+    for k, step in ipairs(PIG.DUST_STEPS) do
+      if d.age >= from and d.age < step[2] then
+        local u = (d.age - from) / (step[2] - from)
+        local size = scale * d.size * (step[3] + (step[4] - step[3]) * u)
+        draw_part(p, ART.pigbag_orange[step[1]], d.x, d.y,
+                  {angle = d.angle, scale_x = size, scale_y = size, opacity = k == #PIG.DUST_STEPS and 1 - u or 1,
+                   blend = "add", depth = PIG.DEPTH + 3})
+      end
+      from = step[2]
+    end
+  end
 end
 
 -- small chips fly off where it meets a wall (all the chips' own steps: PIG.chips_step)
@@ -3405,6 +3576,9 @@ function PIG.boulder_bounce(b, sx)
   for k = 1, PIG.BOUNCE_CHIPS do
     PIG.chip(b, b.x + b.dir * b.r * 0.8, b.y + (hod.rand() - 0.5) * b.r, chips[(k - 1) % #chips + 1],
              PIG.BOUNCE_CHIP_SCALE, sx, -b.dir)
+  end
+  if b.bounder then
+    for k = 0, 1 do PIG.dust(b, b.x + b.dir * b.r, b.y + (k - 0.5) * b.r * 0.8, PIG.DUST_BOUNCE, k * 0.05) end
   end
 end
 
@@ -3415,7 +3589,14 @@ function PIG.boulder_break(b, sx)
     PIG.chip(b, b.x + (hod.rand() - 0.5) * b.r, b.y + (hod.rand() - 0.5) * b.r, chips[(k - 1) % #chips + 1], 1, sx,
              -b.dir)
   end
-  for k = 1, PIG.BREAK_PUFFS do
+  if b.bounder then                                      -- (manifest 60: the game's own dust, scattered over the spot)
+    for k = 0, PIG.DUST_BREAK - 1 do
+      PIG.dust(b, b.x + (hod.rand() * 2 - 1) * b.r * (k == 0 and 0.2 or 1.1),
+               b.y + (hod.rand() * 2 - 1) * b.r * (k == 0 and 0.2 or 0.8), 1,
+               k * PIG.DUST_BREAK_TIME / PIG.DUST_BREAK)
+    end
+  end
+  for k = 1, b.bounder and 0 or PIG.BREAK_PUFFS do
     local a = (k + hod.rand()) * 2 * math.pi / PIG.BREAK_PUFFS
     b.puffs[k] = {x = b.x + math.cos(a) * b.r * 0.4, y = b.y + math.sin(a) * b.r * 0.4,
                   vx = math.cos(a) * PIG.PUFF_SPEED * sx, vy = math.sin(a) * PIG.PUFF_SPEED * sx - 10 * sx,
@@ -3430,9 +3611,592 @@ function PIG.chips_step(b, dt)
     c.age = c.age + dt
     c.vy = c.vy + PIG.BOULDER_GRAVITY * dt
     c.x, c.y, c.angle = c.x + c.vx * dt, c.y + c.vy * dt, c.angle + c.spin * dt
-    if c.age < PIG.CHIP_LIFE then keep[#keep + 1] = c end
+    if c.age < (c.life or PIG.CHIP_LIFE) then keep[#keep + 1] = c end
   end
   b.bits = keep
+end
+
+-- its hit this tick (the thrower's machine only). The orange rock: its row x ORANGE_POWER; v47 the blue wheel: that x
+-- WHEEL_OF_BOULDER, blue elements
+function PIG.boulder_strike(p, bag, b)
+  if p.is_local ~= true then return end
+  b.power = b.power or hod.skill_power(p, "subweapon", PIG.orange.index, bag.level)
+  local factor = PIG.ORANGE_POWER * (b.wheel and PIG.WHEEL_OF_BOULDER or 1)
+  local power = math.max(1, math.floor(math.abs(b.power or p.atk or 1) * factor))
+  local half = b.r * PIG.BOULDER_HALF
+  local strike = hod.strike{owner = p, x = b.x, y = b.y, hw = half, hh = half, power = power, life = 0.05,
+                            key = b.key, ["repeat"] = PIG.BOULDER_REPEAT,
+                            elements = b.wheel and PIG.ELEMENTS.blue or PIG.ELEMENTS.orange}
+  if strike then PIG.by_strike[strike] = b end
+end
+
+-- manifest 59: small chips off the floor under the bouncing rock, flying out to both sides, and the dust there.
+-- way: 1 the floor under it, -1 (manifest 64) the ceiling over it, whose chips fall
+function PIG.impact_chips(b, sx, way)
+  local chips = ART.pigbag_orange.chips
+  for k = 1, PIG.BOUNCE_CHIPS do
+    local side = k % 2 == 0 and 1 or -1
+    PIG.chip(b, b.x + side * b.r * (0.2 + 0.5 * hod.rand()), b.y + way * b.r * 0.8, chips[(k - 1) % #chips + 1],
+             PIG.BOUNCE_CHIP_SCALE, sx, side)
+    if way < 0 then b.bits[#b.bits].vy = -b.bits[#b.bits].vy * PIG.CEILING_KEEP end
+  end
+  -- manifest 61 (user test 60: "it needs another point of dust when bouncing on the ground"): one under its middle,
+  -- then one at each side (the sides were at 0.7 of its radius: further out, so the three do not run into one)
+  for k, side in ipairs({0, -1, 1}) do
+    PIG.dust(b, b.x + (side + (hod.rand() * 2 - 1) * PIG.DUST_STRAY_X) * b.r,
+             b.y + way * (0.9 + (hod.rand() * 2 - 1) * PIG.DUST_STRAY_Y) * b.r, PIG.DUST_BOUNCE,
+             k == 1 and 0 or 0.02 + PIG.DUST_STRAY_TIME * hod.rand())
+  end
+end
+
+-- ---- manifest 66: the rock's place online (user test 65: "I saw the rock's position get desynced maybe twice ...
+-- seemed to happen more easily when platforms were involved. But it did make it into a totally different room").
+-- Every machine moves its own copy. A copy can miss a hit (the Deck missed a flail hit the PC had), and then a few px
+-- decide whether it lands on a platform. So the machine of the rock's own Tomba sends where it is as it leaves the
+-- floor: after a hit, and now and then without one. The others put theirs there. A copy runs late by about as long as a
+-- message takes, so it is near its own bounce when the message comes.
+-- Two messages, sent in the same tick (a message is 16 bits, 4 a second with the weapons' own):
+--   bit 15 clear: x mod 2048 px (bits 4-14), its lift (bits 1-3), the highest bit of the floor's row (bit 0)
+--   bit 15 set:   the floor's cell row mod 128 (its low 6 bits: 9-14), speed across (bits 3-8, signed), which rock
+--                 (bits 1-2), hits on it so far, odd or even (bit 0)
+-- The speed up is not sent: each machine works it out from the lift, as PIG.bounder_step does.
+PIG.SYNC_NAME = "tr"
+PIG.SYNC_DRIFT = 0.8     -- s at the least between places sent while it travels (a bounce takes about 1 s) ...
+PIG.SYNC_STILL = 3       -- ... and while it bounces in place
+PIG.SYNC_WINDOW = 66     -- ticks: the messages sent in this many count against the 4 a second
+PIG.SYNC_OTHERS = 1      -- others in it that still leave room for the two, and one for a weapon ...
+PIG.SYNC_OTHERS_HIT = 2  -- ... or only for the two, once the place after a hit has waited ...
+PIG.SYNC_WAIT_HIT = 1.5  -- ... this many s (he keeps throwing: a late throw on the copies is put right by the place)
+PIG.SYNC_X = 2048        -- px: the x meant is the one of these nearest to the copy
+PIG.SYNC_ROWS = 128      -- cells: the same for the floor's row
+PIG.SYNC_VX = 14         -- px/s a step of the speed across (31 steps each way: past DRIFT_MAX)
+PIG.SYNC_LIFT = PIG.LIFT_MAX / 7   -- px/s a step of the lift
+PIG.SYNC_MINE = 0.6      -- s after this machine's own player hit it in which a place from before that hit is refused
+PIG.SYNC_EASE = 0.12     -- s the picture takes to the new place, when that is within ...
+PIG.SYNC_EASE_MAX = 48   -- ... this many px (further: at once)
+PIG.SYNC_LOGS = 40       -- capped log per stage: copies that were moved by 4 px or more
+
+-- the two messages for the rock b as it left the floor (at: PIG.bounder_step's note of it)
+function PIG.sync_bits(b, at, sx)
+  local x = math.floor(at.x + 0.5) % PIG.SYNC_X
+  local lift = math.max(0, math.min(7, math.floor(b.lift / PIG.SYNC_LIFT + 0.5)))
+  local across = math.max(-31, math.min(31, math.floor(at.vx / sx / PIG.SYNC_VX + 0.5)))
+  local row = math.floor(at.floor / CELL) % PIG.SYNC_ROWS
+  return x << 4 | lift << 1 | row >> 6, 0x8000 | (row & 63) << 9 | (across & 63) << 3 | b.id << 1 | b.hits & 1
+end
+
+-- each tick of this machine's Tomba, after NET.watch (n: his NET state): a rock of his that just left the floor
+function PIG.sync_send(p, n)
+  if not (n and hod.net and hod.net.send) then return end
+  for _, bag in ipairs(PIG.bags[p] or {}) do
+    for _, b in ipairs(bag.spores) do
+      local at = b.landed
+      b.landed = nil
+      if at and not b.ending then
+        local wait = b.vx ~= 0 and PIG.SYNC_DRIFT or PIG.SYNC_STILL
+        local others = 0
+        for _, t in ipairs(n.sent or {}) do if n.tick - t < PIG.SYNC_WINDOW then others = others + 1 end end
+        if (b.unsent or b.age - (b.sent_age or 0) >= wait) and not n.queue[1]
+           and others <= (b.unsent and b.age - b.unsent > PIG.SYNC_WAIT_HIT and PIG.SYNC_OTHERS_HIT
+                          or PIG.SYNC_OTHERS) then
+          local first, second = PIG.sync_bits(b, at, p.scale_x or 1)
+          if hod.net.send(p, PIG.SYNC_NAME, first) then
+            NET.sent(n)
+            if hod.net.send(p, PIG.SYNC_NAME, second) then   -- (else: again at its next bounce)
+              NET.sent(n)
+              b.unsent, b.sent_age = nil, b.age
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+-- the number with this remainder (mod size) that is nearest to here
+function PIG.sync_near(rest, size, here)
+  return here + (rest - here + size // 2) % size - size // 2
+end
+
+-- sender's bouncing rock with this id (or his only one), else nil
+function PIG.sync_rock(sender, id)
+  local only, count = nil, 0
+  for _, bag in ipairs(PIG.bags[sender] or {}) do
+    for _, b in ipairs(bag.spores) do
+      if b.bounder and not b.ending then
+        if b.id == id then return b end
+        only, count = b, count + 1
+      end
+    end
+  end
+  return count == 1 and only or nil
+end
+
+-- another machine's Tomba says where his rock left the floor
+function PIG.sync_got(sender, value)
+  if not sender or sender.is_local == true then return end   -- (his own message comes back to his machine too)
+  if math.type(value) ~= "integer" or value < 0 or value > 0xFFFF then return end
+  local v = hod.vars(sender)
+  if value < 0x8000 then
+    v.rock_sync = value
+    return
+  end
+  local first = v.rock_sync
+  v.rock_sync = nil
+  local b = first and PIG.sync_rock(sender, (value >> 1) & 3)
+  if not b then return end                               -- (broken here already, or not out yet)
+  local odd = value & 1
+  if b.mine and b.age - b.mine < PIG.SYNC_MINE and odd ~= b.hits & 1 then return end
+  local sx, r = sender.scale_x or 1, b.r
+  local x = PIG.sync_near(first >> 4, PIG.SYNC_X, math.floor(b.x + 0.5))
+  local row = PIG.sync_near((value >> 9) & 63 | (first & 1) << 6, PIG.SYNC_ROWS, math.floor((b.y + r) / CELL))
+  local floor = row * CELL
+  for _, aside in ipairs({0, 1, -1}) do                  -- (a slope's height; x was rounded: an edge may be a px away)
+    local at = SLIDE.surface(x + aside, row * CELL + SLIDE.SCAN_UP)   -- (its scan then starts at this row)
+    if at and math.floor(at / CELL) == row then
+      floor = at
+      break
+    end
+  end
+  local across = (value >> 3) & 63
+  if across >= 32 then across = across - 64 end
+  across = across * PIG.SYNC_VX * sx
+  local dx, dy = x - b.x, floor - r - b.y
+  b.x, b.y = x, floor - r
+  local up = b.up or PIG.BOUNCE_SPEED * sx               -- (its own bounce a moment ago: the same speed but the lift)
+  if b.age - (b.bounced_age or -1) > 0.25 then           -- (its own bounce had not come yet, or was elsewhere)
+    up = math.max(PIG.BOUNCE_SPEED * sx, b.vy * PIG.REBOUND)
+    PIG.impact_chips(b, sx, 1)
+    hod.sound(PIG.THUD, x, floor)
+  end
+  b.bounced_age = b.age
+  if across == 0 or math.abs(across - b.vx) > PIG.SYNC_VX * sx / 2 + 0.01 then b.vx = across end   -- (else the same)
+  local lift = ((first >> 1) & 7) * PIG.SYNC_LIFT
+  if math.abs(lift - b.lift) > PIG.SYNC_LIFT / 2 + 0.01 then b.lift = lift end   -- (else the same)
+  b.up, b.vy = up, -math.min(PIG.RISE_MAX * sx, up + b.lift * sx)
+  PIG.freeze(b, PIG.FREEZE_FLOOR, PIG.SHAKE, 1, 0)
+  b.hits = odd
+  local far = math.max(math.abs(dx), math.abs(dy))
+  b.ease = far <= PIG.SYNC_EASE_MAX and {x = -dx, y = -dy, t = 0} or nil
+  if far < 4 then return end
+  if v.sync_log_stage ~= STAGE then v.sync_log_stage, v.sync_log = STAGE, 0 end
+  if v.sync_log >= PIG.SYNC_LOGS then return end
+  v.sync_log = v.sync_log + 1
+  hod.log("info", ("tomba rock sync: moved by %.0f, %.0f to %.0f, %.0f, speed %.0f, %.0f"):format(dx, dy, b.x, b.y,
+                                                                                                b.vx, b.vy))
+end
+
+-- how far its picture still is from its place
+function PIG.ease_offset(b)
+  if not b.ease then return 0, 0 end
+  local left = math.max(0, 1 - b.ease.t / PIG.SYNC_EASE)
+  return b.ease.x * left, b.ease.y * left
+end
+
+-- (an error is logged once and stops only the sync)
+function PIG.sync_safe(fn, ...)
+  if PIG.sync_error then return end
+  local ok, err = pcall(fn, ...)
+  if not ok then
+    PIG.sync_error = true
+    hod.log("error", "tomba rock sync: " .. tostring(err))
+  end
+end
+
+if hod.net and hod.net.on then
+  hod.net.on(PIG.SYNC_NAME, function(sender, value) PIG.sync_safe(PIG.sync_got, sender, value) end)
+end
+
+-- manifest 59: the orange rock: up out of the bag, then bouncing in place (or the way it was knocked) until its life
+-- is over; the next bounce then breaks it. Every machine runs it (the hits too: PIG.knock_step).
+function PIG.bounder_step(p, bag, b, dt, sx)
+  local frozen = not b.ending and (b.freeze or 0) > 0.001   -- (a hit, the floor or a wall stopped it: PIG.freeze)
+  if not frozen then b.age = b.age + dt end              -- (manifest 62: its life waits meanwhile)
+  PIG.chips_step(b, dt)
+  PIG.dust_step(b, dt)
+  if b.ease then
+    b.ease.t = b.ease.t + dt
+    if b.ease.t >= PIG.SYNC_EASE then b.ease = nil end
+  end
+  if b.ending then return #b.bits > 0 or #b.dust > 0 end   -- (until the last chip and the last dust are gone)
+  local life = PIG.BOULDER_LIFE0 + PIG.BOULDER_LIFE_STEP * PIG.level(bag)
+  local over = b.age >= life
+  if b.age >= life + PIG.OVERTIME then
+    PIG.boulder_break(b, sx)
+    return true
+  end
+  if frozen then
+    b.freeze = b.freeze - dt
+    PIG.boulder_strike(p, bag, b)
+    return true
+  end
+  local r = b.r
+  -- across: it turns back off a wall
+  local step = b.vx * dt
+  if step ~= 0 then
+    local side = step > 0 and 1 or -1
+    b.dir = side
+    local front = b.x + step + side * r
+    if HITFX.blocks_at(front, b.y) or HITFX.blocks_at(front, b.y - r / 2) then
+      PIG.boulder_bounce(b, sx)
+      if over then
+        PIG.boulder_break(b, sx)
+        return true
+      end
+      hod.sound(PIG.THUD, b.x + side * r, b.y)
+      b.vx, b.dir, step = -b.vx, -side, 0
+      PIG.freeze(b, PIG.FREEZE_FLOOR, PIG.SHAKE, 0, 1)
+    end
+  end
+  -- up and down: the mean of the old and new speed, so a bounce is as high at any frame time
+  local vy = math.max(-PIG.RISE_MAX * sx, math.min(PIG.BOULDER_MAX_FALL * sx, b.vy + PIG.BOULDER_GRAVITY * sx * dt))
+  local nx, ny = b.x + step, b.y + (b.vy + vy) / 2 * dt
+  if vy < 0 then
+    if HITFX.blocks_at(nx, ny - r) then                  -- (a ceiling; platforms pass)
+      local speed = -vy
+      ny, vy = b.y, speed * PIG.CEILING_KEEP
+      if speed >= PIG.CEILING_SOFT * sx then
+        PIG.impact_chips(b, sx, -1)
+        if not b.ceiling_logged then
+          b.ceiling_logged = true                        -- (once a rock: it can meet one at every bounce)
+          PIG.log(p, "rock met a ceiling at %.0f, %.0f, speed %.0f", b.x, b.y - r, speed)
+        end
+        if over then
+          PIG.boulder_break(b, sx)
+          return true
+        end
+        hod.sound(PIG.THUD, b.x, b.y - r)
+        PIG.freeze(b, PIG.FREEZE_FLOOR, PIG.SHAKE, 1, 0)
+      end
+    end
+  else
+    local feet = b.y + r
+    local floor = SLIDE.surface(nx, feet)
+    -- (only a floor its bottom crosses this tick: 2 px + its step across for a slope going up)
+    if floor and floor >= feet - 2 - math.abs(step) and ny + r >= floor then
+      ny = floor - r
+      b.x, b.y = nx, ny
+      b.bounces = b.bounces + 1
+      PIG.impact_chips(b, sx, 1)
+      if over then
+        PIG.boulder_break(b, sx)
+        return true
+      end
+      hod.sound(PIG.THUD, b.x, b.y + r)
+      b.up = math.max(PIG.BOUNCE_SPEED * sx, vy * PIG.REBOUND)
+      vy = -math.min(PIG.RISE_MAX * sx, b.up + b.lift * sx)
+      b.vx = b.vx * PIG.BOUNCE_KEEP
+      PIG.freeze(b, PIG.FREEZE_FLOOR, PIG.SHAKE, 1, 0)
+      if math.abs(b.vx) < PIG.DRIFT_MIN * sx then b.vx = 0 end
+      b.bounced_age = b.age
+      if p.is_local == true then b.landed = {x = nx, floor = floor, vx = b.vx} end   -- (PIG.sync_send)
+    end
+  end
+  b.x, b.y, b.vy = nx, ny, vy
+  local turn, least = step / r, PIG.BOUNDER_SPIN * dt
+  if math.abs(turn) < least then turn = b.dir * least end
+  b.angle = b.angle - turn                               -- (clockwise going right, as the rolling rock)
+  PIG.boulder_strike(p, bag, b)
+  return true
+end
+
+-- a hit on the rock: it gains speed the way the hit goes (dx, dy: a direction of any length), strength times KNOCK_*
+function PIG.knock(b, dx, dy, strength, sx)
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length < 0.01 then return false end
+  dx, dy = dx / length, dy / length
+  local top = PIG.DRIFT_MAX * sx
+  b.vx = math.max(-top, math.min(top, b.vx + dx * PIG.KNOCK_X * strength * sx))
+  if dy < -0.2 then                                      -- (up: what it was falling with does not count against it)
+    b.vy = math.max(-PIG.RISE_MAX * sx, math.min(b.vy, 0) + dy * PIG.KNOCK_UP * strength * sx)
+  elseif dy > 0.2 then
+    b.vy = math.min(PIG.BOULDER_MAX_FALL * sx, math.max(b.vy, 0) + dy * PIG.KNOCK_DOWN * strength * sx)
+  end
+  return true
+end
+
+-- a box (middle x, y, half sizes) against the rock's circle
+function PIG.touches(b, x, y, hw, hh)
+  local dx = math.max(0, math.abs(b.x - x) - hw)
+  local dy = math.max(0, math.abs(b.y - y) - hh)
+  return dx * dx + dy * dy <= b.r * b.r
+end
+
+-- a hit on the rock at x, y going dx, dy: knock, effect, freeze, lift and dust (p: whose effect list draws it, a Tomba)
+function PIG.hit(p, b, name, x, y, dx, dy, strength, sx)
+  if not PIG.knock(b, dx, dy, strength, sx) then return end
+  HITFX.add(p, (x + b.x) / 2, (y + b.y) / 2, "TOMBA_HIT")
+  b.hits, b.unsent = b.hits + 1, b.unsent or b.age     -- (its place goes out at its next bounce: PIG.sync_send)
+  local blow = math.sqrt(dx * dx + dy * dy)            -- (never 0: PIG.knock refused that)
+  PIG.freeze(b, PIG.FREEZE_HIT, PIG.SHAKE_HIT, dx / blow, dy / blow)
+  b.lift = math.min(PIG.LIFT_MAX, b.lift + PIG.LIFT_HIT * strength)
+  local far = math.max(1, math.sqrt((x - b.x) ^ 2 + (y - b.y) ^ 2))   -- (dust on the side that was struck)
+  local out = math.min(1, b.r * 0.8 / far)
+  for k = 0, 1 do
+    PIG.dust(b, b.x + (x - b.x) * out + (hod.rand() - 0.5) * b.r * 0.6,
+             b.y + (y - b.y) * out + (hod.rand() - 0.5) * b.r * 0.6, PIG.DUST_BOUNCE, k * 0.05)
+  end
+  PIG.log(p, "rock hit by %s: way %.1f, %.1f, speed now %.0f, %.0f, lift %.0f", name, dx, dy, b.vx,
+          b.vy, b.lift)
+end
+
+-- a dive kick on it: straight down (way 0) brakes it, the diagonal one pushes it along (the game: 260 across, 450 down)
+function PIG.kick_hit(p, b, name, x, y, way, sx)
+  if way == 0 then
+    b.vx = b.vx * PIG.KICK_BRAKE
+    if math.abs(b.vx) < PIG.DRIFT_MIN * sx then b.vx = 0 end
+  end
+  PIG.hit(p, b, name, x, y, way * 0.58, 1, 1, sx)
+end
+
+-- ---- manifest 65: the other characters' dive kicks (user: "any players bounce ... Look at Soma's yorick skull soul").
+-- The skull is a hurt box on the player's side that each machine has its own copy of; the kicker's own machine lets him
+-- bounce off it, and the game syncs his jump. A teammate's hurt box does the same (8244B018 / 8244B258 / 8244C6E4: a
+-- kick on another machine's player gives the kicker his bounce and does no damage). So on the kicker's machine the hurt
+-- box of that machine's COPY of the rock's Tomba sits on the rock while the kicker is near it. His real one, on his own
+-- machine, never moves: only that one can hurt him. What the rock does about the kick goes out as a message.
+PIG.perch = {}                                           -- handle, owner, idle (ticks since it was last renewed)
+PIG.PERCH_NEAR = 64      -- px past the rock's side, and ...
+PIG.PERCH_ABOVE = 200    -- ... above its middle, from which the box is there (a kick falls 7.5 px a tick)
+PIG.PERCH_IDLE = 5       -- ticks without a renewal (the kicker died or left) after which it goes back
+PIG.PERCH_REACH = 512    -- (hod.hurtbox takes sides within this of the owner's feet)
+PIG.FOE_FALL = 4         -- px a tick down: faster than this can be a kick (the game's is 450 px/s = 7.5) ...
+PIG.FOE_JUMP = 40        -- ... and past this he was moved (a door), not falling
+PIG.FOE_MEMORY = 3       -- ticks a fast fall counts on: his bounce is seen one tick before the box that made it
+PIG.FOE_SLIDE = 2        -- px a tick along the ground with a kick's box out: a slide kick (a guess: slower than any) ...
+PIG.FOE_SLIDE_AFTER = 12 -- ... this many ticks after a fast fall at the least (a dive kick's landing is none)
+PIG.FOE_REACH = 40       -- px from his feet his kick's box may be (Soma's: 14 x 31 and 21 x 21)
+PIG.FOE_SLACK = 4        -- px the kick's box may miss the rock by (the rock moves while the box is a frame old)
+PIG.KICK_BITS = 0x80000004 -- a kick's box in hod.collision_boxes: the players' side and the kick / slide bit
+PIG.SEND_TICKS = 30      -- a message that could not go yet (4 a second) is dropped after this
+
+function PIG.perch_off()
+  local h = PIG.perch.handle
+  PIG.perch = {}
+  if h then pcall(hod.withdraw, h) end
+end
+
+-- the hurt box of owner (another machine's Tomba) onto the rock b, where it will be next tick
+function PIG.perch_on(owner, b)
+  if not (rawget(hod, "hurtbox") and owner.feet_x and owner.feet_y) then return end
+  local moving = (b.freeze or 0) <= 0.001 and 1 / 60 or 0
+  local x, y = b.x + b.vx * moving - owner.feet_x, b.y + b.vy * moving - owner.feet_y
+  if (owner.facing or 1) < 0 then x = -x end             -- (HoD Tools mirrors the box while he faces left)
+  local far = PIG.PERCH_REACH - b.r
+  if math.abs(x) > far or math.abs(y) > far then return PIG.perch_off() end
+  local h = hod.hurtbox{owner = owner, box = {x - b.r, y - b.r, x + b.r, y + b.r}, mode = "replace"}
+  if not h then return end                               -- (none free: the last one stays)
+  local old = PIG.perch.handle
+  if not old then PIG.log(owner, "rock can be kicked by this machine's player, at %.0f, %.0f", b.x, b.y) end
+  PIG.perch = {handle = h, owner = owner, idle = 0}
+  if old then hod.withdraw(old) end
+end
+
+-- the bouncing rock nearest to p, and its Tomba
+function PIG.nearest(p)
+  local best, whose, least
+  for owner, list in pairs(PIG.bags) do
+    for _, bag in ipairs(list) do
+      for _, b in ipairs(bag.spores) do
+        if b.bounder and not b.ending then
+          local d = (b.x - p.feet_x) ^ 2 + (b.y - p.feet_y) ^ 2
+          if not least or d < least then best, whose, least = b, owner, d end
+        end
+      end
+    end
+  end
+  return best, whose
+end
+
+-- this machine's player's kick on the rock, off the boxes the game used last frame
+function PIG.kick_box(p, b)
+  for _, c in ipairs(hod.collision_boxes() or {}) do
+    local bits = math.tointeger(c.flags) or 0
+    if c.owner == "player" and bits & PIG.KICK_BITS == PIG.KICK_BITS and c.x0 and c.y1 then
+      local x, y = (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2
+      local hw, hh = math.abs(c.x1 - c.x0) / 2 + PIG.FOE_SLACK, math.abs(c.y1 - c.y0) / 2 + PIG.FOE_SLACK
+      if math.abs(x - p.feet_x) <= PIG.FOE_REACH and math.abs(y - p.feet_y) <= PIG.FOE_REACH
+         and math.abs(b.x - x) <= hw + b.r and math.abs(b.y - y) <= hh + b.r then   -- (a square, as its hurt box)
+        return x, y
+      end
+    end
+  end
+end
+
+-- each tick of this machine's player when he is not Tomba (Tomba's own kick: PIG.knock_by)
+function PIG.guest_step(p)
+  local v = hod.vars(p)
+  local f = v.rock_guest
+  if not f or f.stage ~= STAGE then
+    f = {stage = STAGE, t = 0, fast = -99, across = 0}
+    v.rock_guest = f
+  end
+  f.t = f.t + 1
+  if f.send then
+    if hod.net.send(p, NET.NAME, f.send) or f.t - f.send_t > PIG.SEND_TICKS then f.send = nil end
+  end
+  local x, y = p.feet_x, p.feet_y
+  if not (x and y) then return end
+  local down, across = y - (f.y or y), x - (f.x or x)
+  f.x, f.y = x, y
+  if math.abs(down) > PIG.FOE_JUMP then down = 0 end
+  local b, owner = PIG.nearest(p)
+  local near = b and owner.is_local ~= true and math.abs(x - b.x) <= b.r + PIG.PERCH_NEAR
+               and y >= b.y - PIG.PERCH_ABOVE and y <= b.y + b.r + PIG.PERCH_NEAR
+  if not near then
+    if PIG.perch.handle then PIG.perch_off() end
+    return
+  end
+  if PIG.perch.owner and PIG.perch.owner ~= owner then PIG.perch_off() end
+  PIG.perch_on(owner, b)
+  if down >= PIG.FOE_FALL then f.fast, f.across = f.t, across end
+  local fast = f.t - f.fast <= PIG.FOE_MEMORY
+  if not rawget(hod, "collision_boxes") then return end
+  local kx, ky = PIG.kick_box(p, b)                      -- (asked each tick: the first answer after a pause is empty)
+  -- manifest 66: a slide kick: the same kind of box while he goes along the ground
+  local speed = math.abs(across)
+  local slide = not fast and f.t - f.fast > PIG.FOE_SLIDE_AFTER and math.abs(down) < PIG.FOE_FALL
+                and speed >= PIG.FOE_SLIDE and speed <= PIG.FOE_JUMP
+  local last = b.hit_by[p]
+  if not (kx and (fast or slide)) or last and b.age - last < PIG.KNOCK_AGAIN then return end
+  b.hit_by[p], b.mine = b.age, b.age
+  local way, sx = 0, owner.scale_x or 1
+  if slide then
+    way = across > 0 and 1 or -1
+    PIG.hit(owner, b, "another player's slide", kx, ky, way, 0, 1, sx)
+  else
+    way = math.abs(f.across) * 60 >= PIG.KICK_DRIFT and (f.across > 0 and 1 or -1) or 0
+    PIG.kick_hit(owner, b, "another player's dive kick", kx, ky, way, sx)
+  end
+  if hod.net and hod.net.send then
+    f.send, f.send_t = (NET.LAUGH << 13) | NET.rock_bits(slide, way), f.t
+    if hod.net.send(p, NET.NAME, f.send) then f.send = nil end
+  end
+end
+
+-- a message: sender kicked or slid into the rock nearest to him, on his own machine
+function PIG.told(sender, slide, way)
+  if not (sender.feet_x and sender.feet_y) then return end
+  local b, owner = PIG.nearest(sender)
+  if not b then return end
+  local sx = owner.scale_x or 1
+  if slide then
+    PIG.hit(owner, b, "another machine's slide", b.x - way * b.r, b.y + b.r * 0.5, way, 0, 1, sx)
+  else
+    PIG.kick_hit(owner, b, "another machine's dive kick", b.x - way * b.r * 0.5, b.y - b.r, way, sx)
+  end
+end
+
+-- what p's weapons do to the rock b this tick. Every machine runs it for every Tomba: the copies of another machine's
+-- player fly the same throws (NET), so the rock goes the same way there without a message. His slide only his own
+-- machine sees: it goes out as a message (manifest 65).
+function PIG.knock_by(p, s, b, sx)
+  local function once(what, again)                       -- (what: this throw's own table; again: s until it may repeat)
+    local last = b.hit_by[what]
+    if last and (not again or b.age - last < again) then return false end
+    b.hit_by[what] = b.age
+    return true
+  end
+  local function hit(name, x, y, dx, dy, strength)
+    PIG.hit(p, b, name, x, y, dx, dy, strength, sx)
+    if p.is_local == true then b.mine = b.age end        -- (PIG.SYNC_MINE)
+  end
+  local flying = s.phase == "out" or s.phase == "yank" or s.phase == "back"
+  if flying and s.bx and s.hits and PIG.touches(b, s.bx, s.by, HIT_HALF, HIT_HALF) and once(s.hits) then
+    local dx, dy = s.move_x or 0, s.move_y or 0
+    if s.phase == "out" or dx * dx + dy * dy < 0.01 then dx, dy = s.dir_x or p.facing or 1, s.dir_y or 0 end
+    hit("flail", s.bx, s.by, dx, dy, s.full and PIG.KNOCK_FULL or 1)
+  end
+  for _, r in ipairs(s.rangs or {}) do
+    if r.phase and r.x and r.mx and PIG.touches(b, r.x, r.y, HIT_HALF, HIT_HALF) and once(r) then
+      hit("boomerang", r.x, r.y, r.mx, r.my, r.full and PIG.KNOCK_FULL or 1)
+    end
+  end
+  local g = s.grapple
+  if g.phase == "out" and g.gx and PIG.touches(b, g.gx, g.gy, HIT_HALF, HIT_HALF) and once(g, PIG.KNOCK_AGAIN) then
+    hit("grapple", g.gx, g.gy, g.dir_x or p.facing or 1, g.dir_y or 0, g.full and PIG.KNOCK_FULL or 1)
+  end
+  -- (manifest 66, user test 65: "that doesn't affect the rock at all": sl.x and sl.y are only set once he slides
+  -- downhill. On flat ground the game slides him: his own feet)
+  local sl = s.slide
+  local slide_x, slide_y = sl and (sl.x or p.feet_x), sl and (sl.y or p.feet_y)
+  if slide_x and slide_y then
+    slide_x, slide_y = slide_x + sl.dir * SLIDE.HIT_AHEAD, slide_y - SLIDE.HIT_UP   -- (its box's middle)
+  end
+  if slide_x and slide_y and PIG.touches(b, slide_x, slide_y, SLIDE.HIT_HW, SLIDE.HIT_HH) and once(sl) then
+    hit("slide", slide_x, slide_y, sl.dir, 0, 1)
+    if p.is_local == true and s.net then NET.push(s.net, NET.LAUGH, NET.rock_bits(true, sl.dir)) end
+  end
+  if hod.get(p, "state") == PIG.STATE_KICK and p.feet_x and p.feet_y then
+    local across = hod.get(p, "velocity.x") or 0
+    local way = math.abs(across) >= PIG.KICK_DRIFT and (across > 0 and 1 or -1) or 0
+    local x, y = p.feet_x + way * PIG.KICK_AHEAD * sx, p.feet_y - 4   -- (4: the box's middle just above his soles)
+    if PIG.touches(b, x, y, PIG.KICK_HW * sx, PIG.KICK_HH * sx) and once(s, PIG.KNOCK_AGAIN) then
+      PIG.kick_hit(p, b, "dive kick", x, y, way, sx)
+      if p.is_local == true then
+        b.mine = b.age
+        PIG.kick_bounce(p, s)
+      end
+    end
+  end
+end
+
+function PIG.knock_step(p, s)
+  local sx = p.scale_x or 1
+  for _, list in pairs(PIG.bags) do                      -- (anyone's rock, his own and the others')
+    for _, bag in ipairs(list) do
+      for _, b in ipairs(bag.spores) do
+        if b.bounder and not b.ending then PIG.knock_by(p, s, b, sx) end
+      end
+    end
+  end
+  if p.is_local == true and s.kick_watch then PIG.kick_step(p, s) end
+end
+
+-- the dive kick met the rock: up he goes, as off an enemy (STATE_KICK above)
+function PIG.kick_bounce(p, s)
+  hod.set(p, "velocity.x", 0)
+  hod.set(p, "velocity.y", -PIG.KICK_BOUNCE)
+  hod.set_state(p, STATE_JUMP)
+  s.kick_watch = {ticks = -1, y = p.feet_y}              -- (-1: kick_step runs once more this very tick)
+end
+
+-- the ticks after it: did the game carry him up, with its gravity? If not, the script's flight takes him over (as after
+-- a jump off the rope: stick steering, double jump, walls, landing). One log line says which.
+function PIG.kick_step(p, s)
+  local w, g = s.kick_watch, s.grapple
+  w.ticks = w.ticks + 1
+  if w.ticks == 0 then return end
+  local st, vy, y = hod.get(p, "state"), hod.get(p, "velocity.y") or 0, p.feet_y
+  local other = st == STATE_AIR_JUMP or (st and st >= STATE_HURT_FIRST) or g.phase or g.flight
+                or (w.ticks > 1 and (st == PIG.STATE_KICK or hod.get(p, "grounded")))
+  if other or not y then
+    PIG.log(p, "kick bounce: over at tick %d, state %s, rose %.0f px", w.ticks, tostring(st), w.y - (y or w.y))
+    s.kick_watch = nil
+    return
+  end
+  local speed
+  if w.ticks == PIG.KICK_CHECK1 then
+    w.vy = vy
+    if w.y - y < PIG.KICK_RISE then speed = -PIG.KICK_BOUNCE end
+  elseif w.ticks >= PIG.KICK_CHECK2 then
+    if vy - w.vy < PIG.KICK_SLOWED then                  -- (still as fast as at CHECK1: no gravity)
+      speed = math.min(0, vy + AIR_GRAVITY * PIG.KICK_CHECK2 / 60)
+    else
+      PIG.log(p, "kick bounce: the game's own jump, rose %.0f px, speed %.0f", w.y - y, vy)
+      s.kick_watch = nil
+      return
+    end
+  end
+  if not speed then return end
+  local x = hod.get(p, "x")
+  PIG.log(p, "kick bounce: the script's flight takes over at tick %d (rose %.0f px, speed %.0f, state %s)", w.ticks,
+          w.y - y, vy, tostring(st))
+  s.kick_watch = nil
+  if not x then return end
+  if st ~= STATE_JUMP then hod.set_state(p, STATE_JUMP) end
+  g.flight_jump, g.land_watch = nil, nil
+  g.flight = {x = x, y = y + FEET_TO_POSITION, vx = 0, vy = speed, t = 0, jump = true, x_off = 0, top = false}
 end
 
 function PIG.boulder_step(p, bag, b, dt, sx)
@@ -3472,27 +4236,18 @@ function PIG.boulder_step(p, bag, b, dt, sx)
     if floor and ny + r >= floor then ny, b.vy, b.air = floor - r, 0, false end   -- (landed)
     b.x, b.y = nx, ny
   end
-  if p.is_local == true then
-    -- (the orange rock: its row x ORANGE_POWER; v47 the blue wheel: that x WHEEL_OF_BOULDER, blue elements)
-    b.power = b.power or hod.skill_power(p, "subweapon", PIG.orange.index, bag.level)
-    local factor = PIG.ORANGE_POWER * (b.wheel and PIG.WHEEL_OF_BOULDER or 1)
-    local power = math.max(1, math.floor(math.abs(b.power or p.atk or 1) * factor))
-    local half = r * PIG.BOULDER_HALF
-    local strike = hod.strike{owner = p, x = b.x, y = b.y, hw = half, hh = half, power = power, life = 0.05,
-                              key = b.key, ["repeat"] = PIG.BOULDER_REPEAT,
-                              elements = b.wheel and PIG.ELEMENTS.blue or PIG.ELEMENTS.orange}
-    if strike then PIG.by_strike[strike] = b end
-  end
+  PIG.boulder_strike(p, bag, b)
   return true
 end
 
 function PIG.boulder_draw(p, b, sx)
   local scale = sx * PIG.BOULDER_SCALE * (b.grow or 1)
   for _, c in ipairs(b.bits) do
-    local fade = math.min(1, 2 * (1 - c.age / PIG.CHIP_LIFE))
+    local fade = math.min(1, 2 * (1 - c.age / (c.life or PIG.CHIP_LIFE)))
     draw_part(p, c.art, c.x, c.y, {angle = c.angle, scale_x = scale * c.scale, scale_y = scale * c.scale,
                                    opacity = fade, depth = PIG.DEPTH + 2})
   end
+  PIG.dust_draw(p, b, scale)
   if b.ending then
     local u = math.min(1, b.ending / PIG.PUFF_LIFE)
     if u < 1 then
@@ -3505,16 +4260,12 @@ function PIG.boulder_draw(p, b, sx)
     return
   end
   if b.wheel then return PIG.wheel_draw(p, b, sx) end
-  -- the frame of its turn (the generated frames are ROCK_FRAMES counter-clockwise turns with the light kept above
-  -- left), turned on by what is left over so it rolls smoothly
-  local frames = ART.pigbag_orange.boulder
-  local step = 2 * math.pi / #frames
-  local turn = b.angle % (2 * math.pi)
-  local k = math.floor(turn / step)
-  local residue = turn - k * step
-  k = k % #frames                                  -- (a turn a hair under 2 pi can round up to exactly 2 pi)
-  draw_part(p, frames[k + 1], b.x, b.y, {angle = residue, scale_x = scale,
-                                         scale_y = scale, depth = PIG.DEPTH + 1})
+  -- one picture, spun flat to the screen with its dark side, as the game does (TombaOrangeBossAttack_2.mp4)
+  local size = scale * ART.pigbag_orange.boulder_draw
+  local shake_x, shake_y = PIG.shake(b, sx)
+  local ease_x, ease_y = PIG.ease_offset(b)
+  draw_part(p, ART.pigbag_orange.boulder[1], b.x + shake_x + ease_x, b.y + shake_y + ease_y,
+            {angle = b.angle % (2 * math.pi), scale_x = size, scale_y = size, depth = PIG.DEPTH + 1})
 end
 
 -- v32 the staff effect at the mouth (user test v31: "I want the staff effect to play where the boulder comes out of
@@ -3529,14 +4280,25 @@ function PIG.staff_draw(p, bag, mouth_x, sx)
                                            scale_y = sx, opacity = fade, blend = "add", depth = PIG.DEPTH + 3})
 end
 
--- the boulder leaves the open orange bag's mouth, on the floor below it if there is one within reach
-function PIG.roll_out(bag, mouth_x, sx)
+-- the boulder leaves the open orange bag's mouth: up, leaning forward (manifest 64; 59-63 straight up, v31-v58 rolled
+-- off along the floor). Cast at a wall, it comes out back towards him, where it has room, and goes straight up
+function PIG.roll_out(p, bag, mouth_x, sx)
+  local v = hod.vars(p)                                  -- (his rocks this stage, counted alike on every machine)
+  if v.rock_count_stage ~= STAGE then v.rock_count_stage, v.rock_count = STAGE, 0 end
+  v.rock_count = v.rock_count + 1
   local grow = 1 + PIG.BOULDER_GROW * PIG.level(bag) / PIG.LEVEL_MAX   -- (v42: Lv1 x1 ... Lv9 x1.3)
   local r = ART.pigbag_orange.boulder_size / 2 * PIG.BOULDER_SCALE * grow * sx
-  local b = {boulder = true, x = mouth_x + bag.dir * r, y = bag.y, r = r, dir = bag.dir, age = 0, angle = 0, vy = 0,
-             bounces = 0, bits = {}, grow = grow, key = PIG.next_key()}
+  local b = {boulder = true, bounder = true, x = mouth_x + bag.dir * r, y = bag.y, r = r, dir = bag.dir, age = 0,
+             angle = 0, vx = bag.dir * PIG.LAUNCH_SPEED * math.sin(PIG.LAUNCH_TILT) * sx,
+             vy = -PIG.LAUNCH_SPEED * math.cos(PIG.LAUNCH_TILT) * sx, bounces = 0, bits = {}, grow = grow, key = PIG.next_key(),
+             hit_by = {}, lift = 0,   -- (hit_by: which throws have hit it: PIG.knock_by; lift: PIG.LIFT_HIT)
+             id = v.rock_count & 3, hits = 0, unsent = 0}   -- (PIG.sync_send: first sent at its first bounce)
+  for _ = 1, 6 do                                        -- (6 x half its radius: past the bag, back to him)
+    if not HITFX.blocks_at(b.x + bag.dir * r, b.y) then break end
+    b.x, b.vx = b.x - bag.dir * r / 2, 0
+  end
   local floor = SLIDE.surface(b.x, bag.y + r)
-  if floor then b.y = floor - r else b.air = true end
+  if floor and floor < b.y + r then b.y = floor - r end
   bag.spores[#bag.spores + 1] = b
 end
 
@@ -3545,7 +4307,7 @@ function PIG.wheel_out(p, bag, mouth_x, sx)
   local look = ART.pigbag_wheel
   local r = (PIG.WHEEL_R + PIG.WHEEL_TUBE + look.ball_size / 2) * PIG.WHEEL_SCALE * sx   -- (its outer edge)
   local b = {boulder = true, wheel = true, x = mouth_x + bag.dir * r, y = bag.y, r = r, dir = bag.dir, age = 0,
-             angle = 0, vy = 0, bounces = 0, bits = {}, grow = 1, key = PIG.next_key(), chips = look.balls}
+             angle = 0, vy = 0, bounces = 0, bits = {}, grow = 1, key = PIG.next_key(), chips = look.balls, bag = bag}
   local floor = SLIDE.surface(b.x, bag.y + r)
   if floor then b.y = floor - r else b.air = true end
   bag.spores[#bag.spores + 1] = b
@@ -3739,7 +4501,9 @@ end
 function PIG.shell_pop(p, s, why)
   s.ending = 0
   hod.sound("TOMBA_BOULDER", s.x, s.y)   -- (no puff sound found in the clip's set yet: unverified)
-  PIG.log(p, "yellow shell burst at %.0f, %.0f after %.2f s, %.0f px/s (%s)", s.x, s.y, s.age, s.v, why)
+  -- (the thrower's machine: strikes made at enemies and hits the game confirmed)
+  PIG.log(p, "yellow shell burst at %.0f, %.0f after %.2f s, %.0f px/s (%s), %d strikes, %d hits, %d guards", s.x, s.y,
+          s.age, s.v, why, s.strikes or 0, s.hits or 0, s.guards or 0)
 end
 
 function PIG.shell_step(p, bag, s, dt, sx)
@@ -3773,10 +4537,13 @@ function PIG.shell_step(p, bag, s, dt, sx)
     PIG.shell_pop(p, s, "wall")
   elseif s.run >= PIG.SHELL_RUN * sx or s.age >= PIG.SHELL_LIFE then
     PIG.shell_pop(p, s, "timed out")
-  elseif p.is_local == true then
-    s.power = s.power or hod.skill_power(p, "subweapon", PIG.yellow.index, bag.level)
-    PIG.pierce(p, s, s.x, s.y, PIG.SHELL_HALF_W * sx, PIG.SHELL_HALF_H * sx,
-               math.max(1, math.floor(math.abs(s.power or p.atk or 1) * PIG.SHELL_POWER)), PIG.ELEMENTS.yellow)
+  else
+    local hw, hh = PIG.SHELL_HALF_W * sx, PIG.SHELL_HALF_H * sx
+    if p.is_local == true then
+      s.power = s.power or hod.skill_power(p, "subweapon", PIG.yellow.index, bag.level)
+      PIG.pierce(p, s, s.x, s.y, hw, hh,
+                 math.max(1, math.floor(math.abs(s.power or p.atk or 1) * PIG.SHELL_POWER)), PIG.ELEMENTS.yellow)
+    end
   end
   return true
 end
@@ -3826,22 +4593,55 @@ end
 -- moved on). v44: the shot's own key (PIG.next_key), so another shell of the same line still hits that enemy (v41-v43
 -- had no key: all shared key 0's 1 s window, and only the first landed). The thrower's machine only (the caller checks
 -- p.is_local).
+-- manifest 70 (user test 69: "If the first hits, the second misses for no reason. Shooting through a guard seems to just
+-- remove the hitbox altogether"): an enemy counted as hit as soon as a strike was made at it, whether or not the game
+-- took it, and a guarding box counted too. Now as the boomerangs since v55 (rang_strike): hit only once the game
+-- confirms it (HITFX.confirm); until then a strike is made again every PIERCE_RETRY while the shot meets it.
+-- A guarding box is not aimed at: with no open box there the shot strikes the place (candle_strike), which makes the
+-- game's guard reaction as the blue spores' strikes do.
+-- manifest 71 (user 2026-12-19: "the only bag that should burst on hit is the blue bag. Everything else should count the
+-- hit but keep going"): the shot flies on through a guard. A guard it meets alone is its one hit on that enemy, so it
+-- does not hurt him from behind his shield.
 function PIG.pierce(p, shot, x, y, hw, hh, power, elements)
-  shot.seen = shot.seen or {}
+  shot.seen, shot.tried = shot.seen or {}, shot.tried or {}
   shot.key = shot.key or PIG.next_key()
   local boxes = hod.enemy_boxes{x = x, y = y, hw = hw, hh = hh} or {}
   -- manifest 45 (user test 2026-12-14c: every subweapon breaks candles but the yellow bag): these strikes are all aimed
   -- (target = e), so a shell never met a candle; where it meets no enemy it also strikes the place
-  if #boxes == 0 then HITFX.candle_strike(p, shot, x, y, hw, hh, power, elements) end
-  for _, box in ipairs(boxes) do
-    local e = box.enemy
-    if e and not shot.seen[e] then
-      shot.seen[e] = true
-      local strike = hod.strike{owner = p, x = x, y = y, hw = hw, hh = hh, power = power, life = 0.1, target = e,
-                                key = shot.key, elements = elements}
-      if strike then PIG.by_strike[strike] = shot end
+  local open = false
+  for _, box in ipairs(boxes) do open = open or not box.guard end
+  if not open then
+    HITFX.candle_strike(p, shot, x, y, hw, hh, power, elements)
+    for _, box in ipairs(boxes) do   -- (all guards here)
+      if box.enemy and not shot.seen[box.enemy] then
+        shot.seen[box.enemy] = true
+        shot.guards = (shot.guards or 0) + 1
+      end
     end
   end
+  for _, box in ipairs(boxes) do
+    local e = box.enemy
+    if e and not box.guard and not shot.seen[e] and (shot.tried[e] or -1) <= shot.age then
+      shot.tried[e] = shot.age + PIG.PIERCE_RETRY
+      shot.strikes = (shot.strikes or 0) + 1
+      local strike = hod.strike{owner = p, x = x, y = y, hw = hw, hh = hh, power = power, life = 0.1, target = e,
+                                key = shot.key, ["repeat"] = PIG.PIERCE_REPEAT, elements = elements}
+      if strike then
+        PIG.by_strike[strike] = shot
+        HITFX.confirm[strike] = {seen = shot.seen, enemy = e, tick = HITFX.tick}
+      end
+    end
+  end
+end
+
+-- manifest 68: does a blue spore's box meet a guard and nothing that can be hurt? (every machine)
+function PIG.guarded(x, y, hw, hh)
+  local guarded = false
+  for _, box in ipairs(hod.enemy_boxes{x = x, y = y, hw = hw, hh = hh} or {}) do
+    if not box.guard then return false end
+    guarded = true
+  end
+  return guarded
 end
 
 function PIG.log(p, fmt, ...)
@@ -3906,10 +4706,17 @@ hod.on("hit", function(attacker, target, hp, elements, strike)
   local ball = strike and PIG.by_strike[strike]
   if not ball then return end
   PIG.by_strike[strike] = nil
+  ball.hits = (ball.hits or 0) + 1                          -- (for the yellow shell's log line)
   -- (a spore bursts; a boulder, a meteor and (v41) a shell go on)
   if not (ball.shell or ball.meteor or ball.boulder) then ball.hit = true end
   local index = (ball.wheel and PIG.index) or (ball.shell and PIG.yellow.index) or (ball.meteor and PIG.green.index)
                 or (ball.boulder and PIG.orange.index) or PIG.index
+  local bag = ball.bag                                      -- (the blue bag's spores and wheel: MASTERY_A_CAST)
+  if bag then
+    bag.paid = (bag.paid or 0) + 1
+    local cap = PIG.MASTERY_A_CAST[PIG.level(bag)]
+    if cap and bag.paid > cap then return end
+  end
   if attacker and attacker.is_local and index then hod.add_mastery(attacker, "subweapon", index, 1) end
 end)
 
@@ -3948,6 +4755,10 @@ local function pig_spore_step(p, bag, ball, dt, sx)
                               key = ball.key, ["repeat"] = PIG.REPEAT, elements = PIG.ELEMENTS.blue}
     if strike then PIG.by_strike[strike] = ball end
   end
+  -- manifest 68 (user 2026-12-18: the spores "are hitting passed enemies when they're guarding"): a guarded hit does no
+  -- damage, so no "hit" event bursts the spore. On a guard alone it bursts next tick, on every machine (this tick's
+  -- strike still makes the game's guard reaction); a box that can be hurt under it is left to the hit itself.
+  if PIG.guarded(ball.x, ball.y, half, half) then ball.hit = true end
   return true
 end
 
@@ -3987,7 +4798,7 @@ function PIG.update(p, dt)
     while bag.single and bag.shot < bag.shots and bag.age >= PIG.ROLL_AT + bag.shot * PIG.SHELL_GAP do
       bag.shot = bag.shot + 1
       if bag.yellow then PIG.shell_out(bag, mouth_x)
-      elseif bag.green then PIG.meteor_out(bag, mouth_x) else PIG.roll_out(bag, mouth_x, sx) end
+      elseif bag.green then PIG.meteor_out(bag, mouth_x) else PIG.roll_out(p, bag, mouth_x, sx) end
     end
     while not bag.single and bag.shot < bag.shots and bag.age >= PIG.SHOT_FIRST + bag.shot * bag.gap do
       bag.shot = bag.shot + 1
@@ -4002,7 +4813,7 @@ function PIG.update(p, dt)
       PIG.spore_serial = (PIG.spore_serial or 0) + 1
       bag.spores[#bag.spores + 1] = {x = mouth_x, y = y0, mouth_x = mouth_x, mouth_y = y0, age = 0,
                                      vx = bag.dir * math.cos(a), vy = math.sin(a), colour = colour, key = PIG.next_key(),
-                                     depth = PIG.DEPTH + PIG.SPORE_DEPTH0 + 2 * (PIG.spore_serial % PIG.SPORE_DEPTHS)}
+                                     bag = bag, depth = PIG.DEPTH + PIG.SPORE_DEPTH0 + 2 * (PIG.spore_serial % PIG.SPORE_DEPTHS)}
     end
     if bag.wheel_due and bag.age >= PIG.ROLL_AT then   -- (v44: the Lv9 wheel rolls out under the spores)
       bag.wheel_due = nil
@@ -4013,6 +4824,7 @@ function PIG.update(p, dt)
       local alive
       if ball.shell then alive = PIG.shell_step(p, bag, ball, dt, sx)
       elseif ball.meteor then alive = PIG.meteor_step(p, bag, ball, dt, sx)
+      elseif ball.bounder then alive = PIG.bounder_step(p, bag, ball, dt, sx)
       elseif ball.boulder then alive = PIG.boulder_step(p, bag, ball, dt, sx)
       else alive = pig_spore_step(p, bag, ball, dt, sx) end
       if alive then balls[#balls + 1] = ball end
@@ -4131,6 +4943,117 @@ function DIVE.heavy(p, s)
   return ART.heavy.squat
 end
 
+-- manifest 59: what he does standing about (user 2026-12-16, TombaIdleAndLaugh.mp4, 60 fps, matched frame by frame with
+-- work/v59/match_idle_laugh.py): {bank frame (the key of ART.rest), ticks}
+DIVE.REST = {
+  IDLE_AFTER = 7,         -- s he stands still first (user test 59: "maybe 7s"; 10 before)
+  SIT = {{269, 6}, {270, 6}},   -- he sits down (the clip starts with him seated: these ticks are a guess)
+  -- the nod, over and over (the clip: 136 ticks; 272 is 271's picture one px lower; 273 never shows; 276 and 277 are
+  -- 270's and 269's pictures, the getting up, which the clip does not show either: any button ends the idle at once)
+  NOD = {{271, 48}, {272, 6}, {274, 6}, {275, 64}, {274, 6}, {272, 6}},
+  LAUGH = {{190, 4}, {191, 4}},
+  LAUGH_TICKS = 41,       -- (the clip: five pairs and one tick; one laugh a push of the stick)
+  -- manifest 60 (user test 59: "Taunt never happens no matter how long I hold UP ... it doesn't feel like anything is
+  -- *going* to happen while holding up, make him do frame 105 until the laugh happens"). Every character has a state
+  -- of its own while up is held, 33 (HoD Tools' player state list); 59 only laughed in state 1, so never.
+  STATES = {[1] = true, [33] = true},   -- standing, standing with up held
+  UP_STATE = 33,
+  WAIT = 105,             -- the bank frame while up is held, ...
+  WAIT_AFTER = 4 / 60,    -- ... from this many s on, so up + a weapon does not flash it
+  UP_HOLD = 1,            -- s up is held, with nothing else going on, before he laughs (our pick: tune by feel)
+  STILL = 0.5,            -- px he may move in a tick and still stand still
+  LOG_LINES = 20,         -- capped log per stage
+}
+
+-- the bank frame of a looping list at a tick
+function DIVE.step_of(list, ticks)
+  local all = 0
+  for _, e in ipairs(list) do all = all + e[2] end
+  ticks = ticks % all
+  for _, e in ipairs(list) do
+    if ticks < e[2] then return e[1] end
+    ticks = ticks - e[2]
+  end
+  return list[1][1]
+end
+
+function DIVE.rest_log(p, fmt, ...)
+  if p.is_local ~= true then return end
+  local v = hod.vars(p)
+  if v.rest_log_stage ~= STAGE then v.rest_log_stage, v.rest_log = STAGE, 0 end
+  if v.rest_log >= DIVE.REST.LOG_LINES then return end
+  v.rest_log = v.rest_log + 1
+  hod.log("info", "tomba rest: " .. string.format(fmt, ...))
+end
+
+-- each tick (every machine: a copy stands still when his player does; the laugh comes by message, NET.LAUGH): the
+-- pose to show, or nil. busy: another pose of the script's is up.
+function DIVE.rest(p, s, own, dt, busy)
+  local R = DIVE.REST
+  local r = s.rest
+  if not r then r = {t = 0, up = 0} s.rest = r end
+  local st, x = hod.get(p, "state"), p.feet_x
+  local moved = not x or not r.x or math.abs(x - r.x) > R.STILL
+  r.x = x
+  local stands = R.STATES[st] and hod.get(p, "grounded") and not busy and not s.phase and not s.grapple.phase
+                 and not s.grapple.flight and not s.slide and not moved
+  local held = own and (s.held or 0) & (DIRS | JUMP | ATTACK | GRAPPLE_BUTTON | WEAPON_BUTTON) or 0
+  local up = held == UP or (not own and st == R.UP_STATE)   -- (a copy: his player's state says so)
+  if not up then
+    r.up, r.up_done, r.refused = 0, nil, nil
+  elseif not stands then                                 -- (an aim, the grapple, a landing: it counts from 0 after it)
+    r.up = 0
+    r.refused = (r.refused or 0) + dt
+    if r.refused >= R.UP_HOLD and r.refused - dt < R.UP_HOLD then
+      DIVE.rest_log(p, "up held, no laugh: state %s", tostring(st))
+    end
+  else
+    r.up = r.up + dt
+    if own and r.up >= R.UP_HOLD - 0.001 and not r.up_done then r.start = true end
+  end
+  if r.start then
+    r.start = nil
+    if stands then
+      r.laugh, r.up_done = 0, true                       -- (one laugh a push of the stick)
+      play(p, "TOMBA_LAUGH")
+      if own then
+        r.send = true
+        DIVE.rest_log(p, "laughs")
+      end
+    end
+  end
+  -- (0.001: a sum of sixtieths may fall a hair short of a whole tick)
+  if r.laugh then
+    local ticks = math.floor(r.laugh * 60 + 0.001)
+    r.laugh, r.t, r.sat = r.laugh + dt, 0, nil
+    if stands and ticks < R.LAUGH_TICKS and held & ~UP == 0 then return ART.rest[DIVE.step_of(R.LAUGH, ticks)] end
+    r.laugh = nil
+  end
+  if up and stands and not r.up_done then                -- (he gets ready)
+    if r.sat then DIVE.rest_log(p, "idle over: up held") end
+    r.t, r.sat = 0, nil
+    if r.up > R.WAIT_AFTER then return ART.rest[R.WAIT] end
+    return nil
+  end
+  if not stands or up or held ~= 0 then
+    if r.sat then DIVE.rest_log(p, "idle over: state %s", tostring(st)) end
+    r.t, r.sat = 0, nil
+    return nil
+  end
+  r.t = r.t + dt
+  if r.t < R.IDLE_AFTER - 0.001 then return nil end
+  if not r.sat then
+    r.sat = true
+    DIVE.rest_log(p, "sits down")
+  end
+  local ticks = math.floor((r.t - R.IDLE_AFTER) * 60 + 0.001)
+  for _, e in ipairs(R.SIT) do
+    if ticks < e[2] then return ART.rest[e[1]] end
+    ticks = ticks - e[2]
+  end
+  return ART.rest[DIVE.step_of(R.NOD, ticks)]
+end
+
 function DIVE.crouch_frame(frame)
   for _, r in ipairs(ART.dive.crouch or {}) do if r == frame then return true end end
   return false
@@ -4177,13 +5100,78 @@ function DIVE.update(p, s)
   return ART.dive.land
 end
 
+-- manifest 68: "skeleton", "stone" or nil. The game's skeleton form has no field in the API, but its form switch
+-- (sub_8244ECE0) sets the base max HP (stats + 16) to the value at 0x821C4464, 100.0, and the equipment's part to 0, so
+-- a skeleton's max HP is exactly 100 whatever he wears (NOTES/tomba-forms.md). Manifest 68-69 looked for a max under 1
+-- (a misread constant), so it never saw one (user test 69: "still does his regular attack except it's invisible").
+NET.SKELETON_HP_MAX = 100
+NET.SKELETON_HP_SLACK = 0.5  -- (a float compare)
+NET.FORM_LOG_LINES = 12      -- capped per session: a line when his form changes
+function NET.skeleton_hp(p)
+  local most = hod.get(p, "hp_max")
+  return type(most) == "number" and math.abs(most - NET.SKELETON_HP_MAX) < NET.SKELETON_HP_SLACK, most
+end
+
+-- manifest 70: once a tick: is he a skeleton? A living Tomba whose gear adds up to exactly 100 must not count, so it
+-- takes a fall to 100 from another max HP, either with the same gear on or after he died. He stays one until his max HP
+-- is another again (the cure).
+function NET.skeleton_step(p)
+  local v = hod.vars(p)
+  local at_100, most = NET.skeleton_hp(p)
+  if type(most) ~= "number" then return end
+  if at_100 and v.skeleton then return end
+  local worn = {}
+  for slot = 0, 14 do worn[#worn + 1] = tostring(hod.get(p, "equip." .. slot)) end   -- (hod.get's equip.0 - equip.14)
+  worn = table.concat(worn, ",")
+  if hod.get(p, "alive") == false then v.form_died = true end
+  if not at_100 then
+    v.skeleton, v.form_worn = nil, worn
+    if hod.get(p, "alive") ~= false then v.form_died = nil end
+  elseif v.form_worn and (v.form_worn == worn or v.form_died) then
+    v.skeleton = true
+  else
+    v.form_worn = nil        -- (his own max HP is 100 in this gear)
+  end
+end
+
+function NET.form(p)
+  if hod.vars(p).skeleton and NET.skeleton_hp(p) then return "skeleton" end
+  if hod.has_status(p, "stone") == true then return "stone" end
+  return nil
+end
+
+-- this machine's Tomba became a skeleton or a statue: every weapon of ours is gone and the game has him back
+function NET.drop_weapons(p, s)
+  local g = s.grapple
+  if g.phase == "hang" or g.phase == "land" then let_go(p, g, false, "hurt") end   -- (releases him, no flight)
+  if g.flight then hod.anchor(p, nil) end
+  if s.slide then SLIDE.stop(p, s, 0) end
+  g.phase, g.flight, g.release, g.land_watch = nil, nil, nil, nil
+  s.phase, s.flail_key, s.dust, s.rest = nil, nil, nil, nil
+  s.dive_land, s.dive_kicking, s.heavy, s.heavy_top = nil, nil, nil, nil
+  s.rangs = {}
+end
+
 -- one update of his weapons and poses. own: this machine's player (input, strikes, the anchor, the slide); not own:
 -- another machine's copy of him, drawn from the messages (NET): v34, user test v33 "I just stand idle for everyone
 -- else in the session. They can see my pig bag attacks but my grapple and flails and boomerangs are all still broken"
 function NET.tick(p, dt, own)
   local s = state(p)
   local grapple_pose
+  NET.skeleton_step(p)
   if own then
+    local form, v = NET.form(p), hod.vars(p)
+    if form ~= v.tomba_form then
+      v.tomba_form, v.form_log = form, (v.form_log or 0) + 1
+      if v.form_log <= NET.FORM_LOG_LINES then
+        hod.log("info", string.format("tomba form: %s (max hp %s)", form or "himself", tostring(hod.get(p, "hp_max"))))
+      end
+    end
+    if form then
+      NET.drop_weapons(p, s)
+      set_body(p, s, nil)
+      return
+    end
     EQUIP.stock(p)
     NET.rope_turn(p, s.grapple)
     s.facing = p.facing
@@ -4243,8 +5231,17 @@ function NET.tick(p, dt, own)
     end
     s.heavy, s.heavy_top, heavy_pose = nil, nil, nil
   end
+  -- manifest 59: the idle and the laugh (logged and dropped as the dive's)
+  local rest_ok, rest_pose = pcall(DIVE.rest, p, s, own, dt, grapple_pose or slide_pose or dive_pose or heavy_pose)
+  if not rest_ok then
+    if not s.rest_error_logged then
+      s.rest_error_logged = true
+      hod.log("error", "tomba rest: " .. tostring(rest_pose))
+    end
+    s.rest, rest_pose = nil, nil
+  end
   if not s.phase then
-    set_body(p, s, grapple_pose or slide_pose or dive_pose or heavy_pose, hanging,
+    set_body(p, s, grapple_pose or slide_pose or dive_pose or heavy_pose or rest_pose, hanging,
              not grapple_pose and slide_pose and ART.slide.kick or nil)
     return
   end
@@ -4329,10 +5326,26 @@ hod.on("after_update", function(p, dt)
     end
     PIG.bags[p] = nil
   end
+  -- manifest 59: his weapons and dive kick against the bouncing rocks (the weapons where they were last tick); an error
+  -- is logged once and only the knocks stop
+  local vars = hod.vars(p)
+  if not vars.knock_error then
+    local knock_ok, knock_err = pcall(PIG.knock_step, p, state(p))
+    if not knock_ok then
+      vars.knock_error = true
+      hod.log("error", "tomba rock knock: " .. tostring(knock_err))
+    end
+  end
   if p.is_local == true then
     NET.tick(p, dt, true)
     NET.watch(p, state(p))      -- (what changed this tick goes to the other machines)
+    PIG.sync_safe(PIG.sync_send, p, state(p).net)   -- (and where his rock is)
     return
+  end
+  -- (manifest 65: his hurt box back on him if the kicker stopped asking for it on the rock)
+  if PIG.perch.owner == p then
+    PIG.perch.idle = PIG.perch.idle + 1
+    if PIG.perch.idle > PIG.PERCH_IDLE then PIG.perch_off() end
   end
   -- another machine's Tomba: drawn from its messages; an error is logged once and drops his weapons there
   local ok, err = pcall(NET.tick, p, dt, false)
@@ -4346,8 +5359,20 @@ hod.on("after_update", function(p, dt)
   end
 end, BY_CHARACTER)
 
+-- manifest 65: every character: this machine's player, when he is not Tomba, against the rocks of the others' Tombas
+hod.on("after_update", function(p)
+  if p.is_local ~= true or PIG.guest_error or hod.character(p) then return end
+  local ok, err = pcall(PIG.guest_step, p)
+  if not ok then                                         -- (logged once; only this stops)
+    PIG.guest_error = true
+    PIG.perch_off()
+    hod.log("error", "tomba rock, other characters: " .. tostring(err))
+  end
+end)
+
 hod.on("stage_start", function()
   STAGE = STAGE + 1
   PIG.bags, PIG.by_strike = {}, {}
+  PIG.perch = {}                                         -- (the game's stage end took the box)
   hod.log("info", "tomba: blackjack and grapple on the Simon host, seat 12")
 end)

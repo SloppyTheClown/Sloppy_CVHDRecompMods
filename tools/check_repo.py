@@ -4,7 +4,7 @@ Run from anywhere: python -I tools/check_repo.py   (exit 1 on any problem, with 
 
 It checks every file git would commit (tracked + untracked, not ignored; every file when git is missing):
   * no game data or build output by extension (disc images, packs, audio, pictures, archives, executables);
-  * no file over 300 KB (the largest source, tomba_behaviour.lua, is ~215 KB);
+  * no file over 300 KB (tomba_behaviour.lua: 400 KB, and no line over 200 bytes);
   * no email address, no user-profile or local workspace path;
   * none of the words in tools/check_repo.local.txt (one per line; git-ignored, so the list itself
     is never published: put real names, handles and hostnames there);
@@ -18,6 +18,9 @@ import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAX_BYTES = 300 * 1024
+# tomba_behaviour.lua alone may be larger (306 KB on 2026-12-19, a third of it comments). In exchange none of its lines may
+# be long: the limit is there to catch game data pasted into a source file, and that comes as long lines (longest now 167).
+BIG_SCRIPT, BIG_SCRIPT_BYTES, BIG_SCRIPT_LINE = "tomba_behaviour.lua", 400 * 1024, 200
 # Game data, built packs and binaries: none belong in the repo (they come from the player's own copies).
 FORBIDDEN_EXTENSIONS = {
     ".hodmod", ".hodmusic", ".car", ".pak", ".bin", ".cue", ".iso", ".chd", ".img", ".gam", ".tim",
@@ -61,10 +64,14 @@ def main():
             problems.append("%s: game data / binary file type" % rel)
             continue
         size = os.path.getsize(path)
-        if size > MAX_BYTES:
-            problems.append("%s: %d KB, over the %d KB limit" % (rel, size // 1024, MAX_BYTES // 1024))
+        big_script = os.path.basename(path) == BIG_SCRIPT
+        limit = BIG_SCRIPT_BYTES if big_script else MAX_BYTES
+        if size > limit:
+            problems.append("%s: %d KB, over the %d KB limit" % (rel, size // 1024, limit // 1024))
             continue
         text = open(path, "rb").read().decode("utf-8", "replace")
+        if big_script and any(len(line.encode("utf-8")) > BIG_SCRIPT_LINE for line in text.splitlines()):
+            problems.append("%s: a line over %d bytes: data in the script?" % (rel, BIG_SCRIPT_LINE))
         for pattern, what in TEXT_PATTERNS:
             for m in pattern.finditer(text):
                 if what == "email address" and ALLOWED_EMAIL.search(m.group(0)):

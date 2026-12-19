@@ -1,16 +1,12 @@
 """Generated art for the v32 effects (user test v31 with three recordings, 2026-12-09):
 
-* the boulder: a faceted, shaded rock like the Orange Evil Pig's in TombaOrangeBossAttack_2.mp4 (a brown low-poly
-  rock about 70 PS1 px across, lit from the upper left, dark lower right; work/v32_ref/boss_10fps.png). v31 cut the
-  boss page B302 rock, which the user called "disgusting". Rendered here with tomba_model's z-buffer renderer: a
-  once-subdivided icosahedron with seeded radial bumps, flat shaded per face, ROCK_FRAMES turns of the screen plane
-  (the light stays put, so the facets' shading moves as it rolls);
-* its chips (the "smaller rock particles" at each bounce and the break: ~15 px hexagonal chips in the clip): plain
-  icosahedra, bumped, in the same palette;
+(The boulder and its chips were drawn here until manifest 59; now they are the game's own models: tomba_rock_model.py.
+The bumpy icosahedron below is still the green bag's meteor.)
+
 * the hit effect for every weapon (TombaChargeSFXnHitFX.mp4 ~1.4 s; v38 re-read at 60 fps, work/v38_ref): a white
   burst, a thin ring, a green four-point star, a dot and short radial dashes (tinted when drawn);
 * the staff effect at the bag's mouth (boss clip 1.4-1.9 s): a glowing yellow-white ball and an orange arc swoosh;
-* the break's white/grey dithered dust puffs.
+* white/grey dithered dust puffs (the blue bag's wheel and the meteor breaking).
 
 Every part is (w, h, palette indexes, origin x, origin y, palette name), as make_tomba_mod.blackjack_art gives them.
 The art is drawn here, not cut from the disc (except the yellow bag's shell, cut from the user's capture: v37).
@@ -24,19 +20,10 @@ from PIL import Image
 
 import tomba_model
 
-ROCK_SIZE = 60            # art px across the boulder frames (the clip's ~70 PS1 px rock, a little smaller for HoD's rooms)
-ROCK_FRAMES = 16          # turns of the screen plane, 22.5 deg apart (counter-clockwise on screen, frame k = k * 22.5)
 ROCK_SEED = 0x70B4        # (any fixed seed: the same rock every build)
 ROCK_BUMP = 0.16          # vertex radius varies by +-this share
-CHIP_SIZES = (16, 13, 11) # art px across the three chips
 ROCK_LIGHT = (-0.55, -0.65, -0.52)   # towards the light: upper left, in front (screen x right, y down, -z to viewer)
 ROCK_AMBIENT = 0.22
-# palette "boulder": 0 clear, 1 the outline, 2-15 dark to light brown (sampled by eye from boss_10fps.png: shadow
-# ~60,35,20, body ~140,95,55, lit top ~205,160,105)
-ROCK_DARK, ROCK_LIGHT_RGB = (54, 32, 18), (214, 170, 116)
-ROCK_OUTLINE = (30, 18, 10)
-ROCK_LEVELS = 14          # palette indexes 2-15
-
 # palette "fx": 0 clear; 1-5 white to grey; 6-10 the staff's pale yellow to deep orange
 FX_COLOURS = [(0, 0, 0), (255, 255, 255), (224, 224, 228), (186, 186, 194), (146, 146, 156), (108, 108, 118),
               (255, 255, 214), (255, 240, 130), (255, 204, 70), (242, 146, 34), (204, 92, 18)]
@@ -90,44 +77,6 @@ def _rock(seed, subdivide):
     return verts, faces
 
 
-def _rock_frame(verts, faces, turn_deg, size):
-    """Render the rock turned turn_deg counter-clockwise on screen: palette indexes (outline 1, faces 2-15)."""
-    a = math.radians(turn_deg)
-    # (screen y is down: a counter-clockwise turn on screen takes x right towards y up)
-    rot = np.array([[math.cos(a), math.sin(a), 0], [-math.sin(a), math.cos(a), 0], [0, 0, 1]])
-    light = np.array(ROCK_LIGHT) / np.linalg.norm(ROCK_LIGHT)
-    turned = [rot @ v for v in verts]
-    model = []
-    for i, j, k in faces:
-        p0, p1, p2 = turned[i], turned[j], turned[k]
-        normal = np.cross(p1 - p0, p2 - p0)
-        normal /= np.linalg.norm(normal)
-        if normal @ (p0 + p1 + p2) < 0:          # (outward)
-            normal = -normal
-        lit = ROCK_AMBIENT + (1 - ROCK_AMBIENT) * max(0.0, float(normal @ light))
-        level = 2 + min(ROCK_LEVELS - 1, int(lit * ROCK_LEVELS))
-        model.append({"verts": [tuple(p) for p in (p0, p1, p2)], "colours": [level]})
-    radius = max(float(np.linalg.norm(v[:2])) for v in turned)
-    scale = (size / 2 - 1.5) / radius
-    grid = tomba_model.outlined(tomba_model.render_levels(model, np.eye(3), size, scale), 1)
-    return [int(v) for v in grid.ravel()]
-
-
-def rock_parts():
-    """{"boulder_<k>": part for k < ROCK_FRAMES, "boulder_chip<k>": part}, and palette "boulder"'s 16 colours."""
-    verts, faces = _rock(ROCK_SEED, 1)
-    parts = {}
-    n = ROCK_SIZE
-    for k in range(ROCK_FRAMES):
-        parts["boulder_%d" % k] = (n, n, _rock_frame(verts, faces, k * 360.0 / ROCK_FRAMES, n), -(n // 2),
-                                   -(n // 2), "boulder")
-    for k, size in enumerate(CHIP_SIZES):
-        cv, cf = _rock(ROCK_SEED + 1 + k, 0)
-        parts["boulder_chip%d" % k] = (size, size, _rock_frame(cv, cf, 40.0 * k, size), -(size // 2), -(size // 2),
-                                       "boulder")
-    ramp = [tuple(round(d + (l - d) * i / (ROCK_LEVELS - 1)) for d, l in zip(ROCK_DARK, ROCK_LIGHT_RGB))
-            for i in range(ROCK_LEVELS)]
-    return parts, [(0, 0, 0), ROCK_OUTLINE] + ramp
 
 
 def _grid(n, pick):
@@ -527,16 +476,15 @@ def wheel_parts():
 if __name__ == "__main__":                        # preview sheet: python tomba_fx_art.py out.png
     import sys
     from PIL import Image
-    rock, rock_rgb = rock_parts()
     fx, fx_rgb = fx_parts()
     meteor, meteor_rgb = meteor_parts()
     shell, shell_rgb = shell_parts()
     wheel, wheel_rgb = wheel_parts()
-    allp = (list(rock.items()) + list(fx.items()) + list(meteor.items()) + list(shell.items())
+    allp = (list(fx.items()) + list(meteor.items()) + list(shell.items())
             + list(wheel.items()))
     sheet = Image.new("RGB", (100 * 8, 100 * ((len(allp) + 7) // 8)), (40, 60, 90))
     for i, (name, (w, h, px, _ox, _oy, pal)) in enumerate(allp):
-        rgb = {"boulder": rock_rgb, "meteor": meteor_rgb, "shell": shell_rgb, "wheel": wheel_rgb}.get(pal, fx_rgb)
+        rgb = {"meteor": meteor_rgb, "shell": shell_rgb, "wheel": wheel_rgb}.get(pal, fx_rgb)
         img = Image.new("RGBA", (w, h))
         img.putdata([rgb[v] + (255,) if v else (0, 0, 0, 0) for v in px])
         sheet.paste(img, (100 * (i % 8) + 2, 100 * (i // 8) + 2), img)

@@ -44,7 +44,8 @@ CUES = (("TOMBA_LAND", "SND_INI", 0, 1.0), ("TOMBA_THROW", "SND_INI", 1, 1.0), (
         ("TOMBA_SLIDE", "SND_INI", 16, 0.84), ("TOMBA_STEP", "SND_INI", 0, 0.84),
         ("TOMBA_CHARGE1", "SND_INI", 1, 0.855), ("TOMBA_CHARGE2", "SND_INI", 1, 1.02),
         ("TOMBA_HIT", "SND_INI", 5, 2.0), ("TOMBA_WALL", "CLIP", ("TombaHitWallSFX.wav", 2.355, 2.545), 1.0),
-        ("TOMBA_STAFF", "SND0140", 19, 0.855), ("TOMBA_BOULDER", "SND0141", 23, 0.855))
+        ("TOMBA_STAFF", "SND0140", 19, 0.855), ("TOMBA_BOULDER", "SND0141", 23, 0.855),
+        ("TOMBA_LAUGH", "SND_INI", 34, 0.855))   # (manifest 59: the rate matched to TombaIdleAndLaugh.mp4)
 # CLIP cues: (file in CLIP_DIR, start s, end s) of a mono 16-bit 22050 Hz recording. Made from the user's clip with
 #   ffmpeg -i TombaHitWallSFX.mp4 -vn -ac 1 -ar 22050 -c:a pcm_s16le TombaHitWallSFX.wav
 CLIP = "CLIP"
